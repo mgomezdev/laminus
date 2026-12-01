@@ -5,6 +5,7 @@ import asyncio
 import time
 import logging
 import json
+import re
 from collections import OrderedDict, deque
 from contextlib import asynccontextmanager, contextmanager
 from typing import Dict, Optional
@@ -87,6 +88,22 @@ _template_cache: Dict[str, bytes] = {}
 PACK_MAX_INSTANCES = 500  # total copies across all STLs in one /api/v1/pack call
 
 
+_ORCA_BANNER = re.compile(r"OrcaSlicer[- ]v?\d[^\s:]*")
+
+
+def parse_orcaslicer_version(output: str) -> Optional[str]:
+    """The `OrcaSlicer-<version>` banner from `orcaslicer --version` output, or None.
+
+    OrcaSlicer 2.5 dropped `--version`: it prints `Invalid option --version` and then its help,
+    whose banner line (`OrcaSlicer-2.5.1:`) still names the release. Older releases print the
+    banner as the first line. Anything without a banner is not a version string."""
+    for line in output.splitlines():
+        m = _ORCA_BANNER.search(line)
+        if m:
+            return m.group(0)
+    return None
+
+
 # Fix R6: lifespan context runs startup/shutdown logic and background eviction task
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -107,8 +124,7 @@ async def lifespan(app: FastAPI):
             proc.kill()
             await proc.wait()
             raise
-        lines = stdout.decode("utf-8", errors="replace").strip().splitlines()
-        _orcaslicer_version = lines[0] if lines else None
+        _orcaslicer_version = parse_orcaslicer_version(stdout.decode("utf-8", errors="replace"))
     except Exception:
         _orcaslicer_version = None
     _catalog_building = True
