@@ -21,7 +21,7 @@ services:
     environment:
       - TZ=Etc/UTC
       - PYTHONUNBUFFERED=1
-      - ORCA_VERSION=${ORCA_VERSION:-2.5.1}
+      - ORCA_VERSION=${ORCA_VERSION:-2.5.3}
     shm_size: "1gb"
     restart: unless-stopped
 
@@ -37,7 +37,7 @@ services:
       - ${ORCA_DESKTOP_CONFIG_DIR:-./config/orca-desktop}:/config/orca-desktop
       - laminus-orca-desktop-slicer:/opt/orcaslicer
     environment:
-      ORCA_VERSION: ${ORCA_DESKTOP_VERSION:-2.5.1}
+      ORCA_VERSION: ${ORCA_DESKTOP_VERSION:-2.5.3}
       ORCA_DESKTOP_VNC: ${ORCA_DESKTOP_VNC:-0}
       TINI_KILL_PROCESS_GROUP: "1"
     shm_size: "1gb"
