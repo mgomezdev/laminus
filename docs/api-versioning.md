@@ -4,7 +4,7 @@
 
 | Version | Prefix | Status |
 |---|---|---|
-| v1 | `/api/v1` | Stable. Runs OrcaSlicer 2.5.x and defaults to 2.5.1. See `openapi-v1.json`. |
+| v1 | `/api/v1` | Stable. Runs OrcaSlicer 2.5.x and defaults to 2.5.3. See `openapi-v1.json`. |
 | legacy | `/api/*` (no version) | Retired October 24, 2026 (pre-alpha exception); returns 404 |
 
 `GET /api/v1` is the discovery document: supported versions, engine, readiness, `features` flags and limits. Feature-detect from `features`; don't parse version strings.

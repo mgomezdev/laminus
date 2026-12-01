@@ -29,7 +29,7 @@ def desktop(tmp_path):
     project = f"laminus-desktop-test-{uuid.uuid4().hex[:8]}"
     env = {
         **os.environ, "ORCA_DESKTOP_CONFIG_DIR": str(tmp_path),
-        "ORCA_DESKTOP_VERSION": "2.5.1", "ORCA_DESKTOP_VNC": "1",
+        "ORCA_DESKTOP_VERSION": "2.5.3", "ORCA_DESKTOP_VNC": "1",
         "ORCA_DESKTOP_VNC_PORT": "0",
     }
 
@@ -78,7 +78,7 @@ def test_orca_loads_plugin_and_keeps_settings_on_recreation(desktop):
     compose("up", "-d", SERVICE)
     wait_for_load(compose, state, runs=1)
     version = compose("exec", "-T", SERVICE, "cat", "/opt/orcaslicer/.version")
-    assert version.strip() == "2.5.1"
+    assert version.strip() == "2.5.3"
     assert "laminus_ci.py\tenabled\tlaminus_ci.py" in compose(
         "exec", "-T", SERVICE, "orca-diagnostics", "plugins"
     )

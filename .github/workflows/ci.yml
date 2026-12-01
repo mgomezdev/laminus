@@ -138,7 +138,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt pytest pytest-asyncio httpx
       - run: docker compose up --build -d laminus
-      - name: Verify the v1 deployment on OrcaSlicer 2.5.1
+      - name: Verify the v1 deployment on OrcaSlicer 2.5.3
         env:
           LAMINUS_URL: http://localhost:5000
         run: pytest -v tests/test_api_live.py

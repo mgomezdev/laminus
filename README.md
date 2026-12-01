@@ -14,18 +14,18 @@ The API and dashboard are available at `http://localhost:5000`. Use `/api/v1` fo
 
 ### `ORCA_VERSION`
 
-Laminus v1 runs OrcaSlicer 2.5.x and defaults to 2.5.1. The first container start downloads and caches the AppImage and its matching upstream JSON presets in the `laminus-slicer` volume. Restarts reuse that cache.
+Laminus v1 runs OrcaSlicer 2.5.x and defaults to 2.5.3. The first container start downloads and caches the AppImage and its matching upstream JSON presets in the `laminus-slicer` volume. Restarts reuse that cache.
 
 To switch to another 2.5.x release, set `ORCA_VERSION` and recreate the container. The entrypoint downloads the requested release and updates the cache.
 
 ```bash
 # .env or shell export
-ORCA_VERSION=2.5.1
+ORCA_VERSION=2.5.3
 ```
 
 ### Orca desktop and plugins
 
-Use the opt-in `orca-desktop` service for the Orca 2.5 plugin manager. It defaults to OrcaSlicer 2.5.1 and keeps its own AppImage cache and desktop settings. The Laminus API continues to slice using its own `ORCA_VERSION`. Export any presets you want the API to use and place them in the Laminus preset directories described above.
+Use the opt-in `orca-desktop` service for the Orca 2.5 plugin manager. It defaults to OrcaSlicer 2.5.3 and keeps its own AppImage cache and desktop settings. The Laminus API continues to slice using its own `ORCA_VERSION`. Export any presets you want the API to use and place them in the Laminus preset directories described above.
 
 ```bash
 # Build the desktop image and set a VNC password when prompted.

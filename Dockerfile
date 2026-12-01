@@ -51,7 +51,7 @@ RUN mkdir -p /config
 # Set environment variables for OrcaSlicer execution
 ENV DISPLAY=:99
 ENV PYTHONUNBUFFERED=1
-ENV ORCA_VERSION=2.5.1
+ENV ORCA_VERSION=2.5.3
 
 COPY --chmod=755 entrypoint.sh /entrypoint.sh
 ENTRYPOINT ["/entrypoint.sh"]
