@@ -1,7 +1,7 @@
 #!/bin/bash
 set -eo pipefail
 
-export ORCA_VERSION="${ORCA_VERSION:-2.5.1}"
+export ORCA_VERSION="${ORCA_VERSION:-2.5.3}"
 if [[ ! "$ORCA_VERSION" =~ ^2\.5\.[0-9]+$ ]]; then
     echo "[laminus] ORCA_VERSION must select a 2.5.x release" >&2
     exit 1

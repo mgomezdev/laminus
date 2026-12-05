@@ -1,4 +1,4 @@
-"""Verify the deployed Laminus API with the real OrcaSlicer 2.5.1 release."""
+"""Verify the deployed Laminus API with the real OrcaSlicer 2.5.3 release."""
 
 import json
 import os
@@ -43,9 +43,9 @@ def test_v1_slices_with_orca_25(live_api):
     assert discovery.headers["API-Version"] == "v1"
     assert "Deprecation" not in discovery.headers
     assert discovery.json()["supported_versions"] == ["v1"]
-    assert discovery.json()["engine"]["version"] == "2.5.1"
+    assert discovery.json()["engine"]["version"] == "2.5.3"
     health = live_api.get(f"{prefix}/health").json()
-    assert health["orca_version"] == "2.5.1"
+    assert health["orca_version"] == "2.5.3"
     assert health["orcaslicer_installed"]
     assert all(health["catalog_profile_count"][kind] > 0 for kind in ("machine", "process", "filament"))
 
