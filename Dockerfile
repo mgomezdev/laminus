@@ -35,11 +35,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libtiff6 \
     libbz2-1.0 \
     libmspack0 \
+    # Orca Cloud sign-in: OrcaSlicer's own window shared to the browser (x11vnc + noVNC),
+    # and a UTF-8 locale so Orca does not stop on its "switching language failed" dialog.
+    x11vnc \
+    novnc \
+    locales \
     # Python tools
     python3 \
     python3-pip \
     python3-venv \
     && rm -rf /var/lib/apt/lists/*
+
+RUN locale-gen en_US.UTF-8
+ENV LANG=en_US.UTF-8
 
 # OrcaSlicer is NOT baked into the image. The entrypoint downloads and
 # extracts the AppImage at container start based on ORCA_VERSION, caching

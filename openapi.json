@@ -1100,6 +1100,105 @@
         }
       }
     },
+    "/api/orca-cloud/status": {
+      "get": {
+        "tags": [
+          "orca-cloud"
+        ],
+        "summary": "Orca Cloud preset sync status",
+        "description": "Whether laminus holds an Orca Cloud session, which account folders it has synced, how many presets of each kind, the last sync result, and any open sign-in session.\n\nSynced presets appear in `GET /api/profiles` like any other user profile (`source: user`, `rel_path` under `orca-cloud/<account>/`).",
+        "operationId": "orca_cloud_status_api_orca_cloud_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orca-cloud/sync": {
+      "post": {
+        "tags": [
+          "orca-cloud"
+        ],
+        "summary": "Pull Orca Cloud presets now",
+        "description": "Runs OrcaSlicer headlessly against the stored session until its startup preset pull finishes (typically 30-60 s), then stops it. Blocks until done. A catalog rebuild starts automatically when any preset changed. 409 while a sign-in session or another sync is running; 400 when not signed in.",
+        "operationId": "orca_cloud_sync_api_orca_cloud_sync_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orca-cloud/login/start": {
+      "post": {
+        "tags": [
+          "orca-cloud"
+        ],
+        "summary": "Open an Orca sign-in session",
+        "description": "Starts OrcaSlicer's own window on a private display and shares it through the browser at `/orca-cloud/login`. Click **Login / Register** in that window and sign in as on the desktop. The session closes on its own once Orca has stored the sign-in and finished its first pull (or after 15 minutes).",
+        "operationId": "orca_cloud_login_start_api_orca_cloud_login_start_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orca-cloud/login/stop": {
+      "post": {
+        "tags": [
+          "orca-cloud"
+        ],
+        "summary": "Close the sign-in session",
+        "operationId": "orca_cloud_login_stop_api_orca_cloud_login_stop_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/orca-cloud/signout": {
+      "post": {
+        "tags": [
+          "orca-cloud"
+        ],
+        "summary": "Forget the Orca Cloud session and its synced presets",
+        "description": "Deletes the stored session and the `orca-cloud/<account>/` preset folders. Nothing outside those is touched; the cloud account itself is not changed.",
+        "operationId": "orca_cloud_signout_api_orca_cloud_signout_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1": {
       "get": {
         "tags": [

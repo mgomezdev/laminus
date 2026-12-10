@@ -429,6 +429,25 @@ to confirm the new profile appears.
 
 ---
 
+## Orca Cloud presets (synced by OrcaSlicer itself)
+
+Presets the user saved in desktop OrcaSlicer, signed in to Orca Cloud, show up as ordinary
+user profiles (`source: "user"`, `rel_path` starting `orca-cloud/<account>/`). Use them like
+any other profile UUID. Design and limits: `docs/orca-cloud-sync.md`.
+
+| Call | Does |
+|---|---|
+| `GET /api/orca-cloud/status` | `state` (`idle`/`syncing`/`login`), `connected`, `accounts`, `profile_counts`, `last_sync` |
+| `POST /api/orca-cloud/sync` | Pull now. Blocks about 5-60 s. 400 when not signed in, 409 when busy |
+| `POST /api/orca-cloud/login/start` | Opens Orca's own sign-in window. A person must finish it at `/orca-cloud/login` |
+| `POST /api/orca-cloud/login/stop` | Closes that window |
+| `POST /api/orca-cloud/signout` | Forgets the session and removes the synced presets |
+
+An agent cannot sign in on the user's behalf. If `connected` is false, tell the user to
+open laminus and click **Sign in to Orca Cloud**.
+
+---
+
 ## Error response shape
 
 All JSON error responses have a single `detail` field:

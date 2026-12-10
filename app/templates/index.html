@@ -691,6 +691,16 @@
             padding: 2px 6px;
             border-radius: 4px;
         }
+
+        .oc-pill { font-size: 0.75rem; font-weight: 500; padding: 0.2rem 0.65rem; border-radius: 999px;
+                   background: rgba(255,255,255,0.08); color: var(--text-muted); }
+        .oc-pill.ok { background: rgba(16,185,129,0.18); color: #6ee7b7; }
+        .oc-pill.busy { background: rgba(59,130,246,0.18); color: #93c5fd; }
+        .oc-pill.err { background: rgba(239,68,68,0.18); color: #fca5a5; }
+        .oc-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 1rem 0; }
+        .oc-stats div { border: 1px solid var(--panel-border); border-radius: 10px; padding: 0.7rem; text-align: center; }
+        .oc-stats b { display: block; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+        .oc-stats span { font-size: 0.75rem; color: var(--text-muted); }
     </style>
 </head>
 <body>
@@ -888,6 +898,32 @@
             <div style="display:flex; gap:10px; margin-top:1.25rem;">
                 <button type="button" class="btn" id="cleanup-scan-btn" style="background: rgba(255,255,255,0.08); box-shadow: none;">Scan</button>
                 <button type="button" class="btn download-btn" id="cleanup-run-btn" disabled>Clean Up</button>
+            </div>
+
+        <!-- Orca Cloud presets -->
+        <section class="card" id="orca-cloud">
+            <h2 class="card-title card-title-row">
+                <span style="display:flex; align-items:center; gap:10px;">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/><path d="m9 14 2 2 4-4"/></svg>
+                    Orca Cloud Presets
+                </span>
+                <span class="oc-pill" id="oc-pill">checking…</span>
+            </h2>
+            <p class="cleanup-desc" id="oc-desc">
+                Presets you save in OrcaSlicer on your desktop, signed in to Orca Cloud, show up here
+                for slicing. Laminus runs its own copy of OrcaSlicer to do the sync, so it keeps working
+                when Orca Cloud changes.
+            </p>
+            <div class="oc-stats" id="oc-stats" hidden>
+                <div><b id="oc-n-machine">0</b><span>printers</span></div>
+                <div><b id="oc-n-process">0</b><span>processes</span></div>
+                <div><b id="oc-n-filament">0</b><span>filaments</span></div>
+            </div>
+            <div class="cleanup-preview" id="oc-last">—</div>
+            <div style="display:flex; gap:10px; margin-top:1.25rem; flex-wrap:wrap;">
+                <button type="button" class="btn download-btn" id="oc-connect-btn">Sign in to Orca Cloud</button>
+                <button type="button" class="btn download-btn" id="oc-sync-btn" style="display:none">Sync now</button>
+                <button type="button" class="btn" id="oc-signout-btn" style="display:none; background: rgba(255,255,255,0.08); box-shadow: none;">Sign out</button>
             </div>
         </section>
     </section>
@@ -1387,6 +1423,60 @@
         cleanupScanBtn.addEventListener('click', scanCleanup);
         cleanupRunBtn.addEventListener('click', runCleanup);
         scanCleanup();
+    </script>
+
+    <script>
+    (function () {
+        const $ = (id) => document.getElementById(id);
+        const ago = (t) => { const s = Math.round(Date.now() / 1000 - t);
+            return s < 60 ? s + ' s ago' : s < 3600 ? Math.round(s / 60) + ' min ago' : Math.round(s / 3600) + ' h ago'; };
+        let busy = false;
+        function render(st) {
+            const pill = $('oc-pill');
+            const connected = st.connected, running = st.state !== 'idle';
+            pill.className = 'oc-pill' + (running ? ' busy' : connected ? ' ok' : '');
+            pill.textContent = st.state === 'syncing' ? 'syncing…' : st.state === 'login' ? 'signing in…'
+                : connected ? 'connected' : 'not connected';
+            $('oc-stats').hidden = !connected;
+            for (const k of ['machine', 'process', 'filament']) $('oc-n-' + k).textContent = st.profile_counts[k];
+            const last = st.last_sync;
+            $('oc-last').textContent = st.state === 'syncing' ? 'OrcaSlicer is pulling your presets (about a minute)…'
+                : last ? (last.ok ? 'Last sync ' + ago(last.finished_at) + (last.changed ? ' — presets updated.' : ' — no changes.')
+                                  : 'Last sync failed: ' + last.message)
+                : connected ? (st.sync_interval_minutes > 0 ? 'Signed in. Syncs every ' + st.sync_interval_minutes + ' min.' : 'Signed in. Automatic sync is off; use Sync now.')
+                : st.orca_installed ? 'Not signed in.' : 'OrcaSlicer is not installed in this container.';
+            if (last && !last.ok) pill.className = 'oc-pill err';
+            const show = (id, on) => { $(id).style.display = on ? '' : 'none'; };
+            show('oc-connect-btn', !connected);
+            $('oc-connect-btn').disabled = running || !st.novnc_available;
+            if (!st.novnc_available) $('oc-connect-btn').title = 'noVNC is not installed in this image';
+            show('oc-sync-btn', st.has_session);
+            $('oc-sync-btn').disabled = running;
+            show('oc-signout-btn', st.has_session);
+        }
+        async function refresh() {
+            try { const r = await fetch('/api/orca-cloud/status'); if (r.ok) render(await r.json());
+                  else { $('oc-pill').textContent = 'off'; $('oc-last').textContent = 'Orca Cloud sync is turned off on this server.'; } }
+            catch (e) {}
+        }
+        $('oc-connect-btn').onclick = async () => {
+            const r = await fetch('/api/orca-cloud/login/start', { method: 'POST' });
+            if (r.ok) location.href = '/orca-cloud/login';
+            else { const e = await r.json().catch(() => ({})); $('oc-last').textContent = 'Could not open sign-in: ' + (e.detail || r.status); }
+        };
+        $('oc-sync-btn').onclick = async () => {
+            $('oc-sync-btn').disabled = true; $('oc-pill').className = 'oc-pill busy'; $('oc-pill').textContent = 'syncing…';
+            $('oc-last').textContent = 'OrcaSlicer is pulling your presets (about a minute)…';
+            const r = await fetch('/api/orca-cloud/sync', { method: 'POST' });
+            const body = await r.json().catch(() => ({}));
+            if (body.status) render(body.status); else { $('oc-last').textContent = 'Sync failed: ' + (body.detail || r.status); refresh(); }
+        };
+        $('oc-signout-btn').onclick = async () => {
+            if (!confirm('Sign out of Orca Cloud and remove the synced presets from this server? Your cloud account is not changed.')) return;
+            render(await (await fetch('/api/orca-cloud/signout', { method: 'POST' })).json());
+        };
+        refresh(); setInterval(refresh, 5000);
+    })();
     </script>
 </body>
 </html>
