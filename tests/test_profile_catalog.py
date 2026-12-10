@@ -456,3 +456,21 @@ def test_retarget_compat_warnings_follow_the_parent_rule(profile_tree, tmp_path,
         return _Retarget(machine=mine).compat_warnings(str(path))
     assert warnings("0.20mm Standard @BBL X1E") == []
     assert len(warnings("Other Only")) == 1
+
+
+def test_known_profile_picks_a_process_naming_a_user_machines_parent(monkeypatch):
+    """The test-only known-profile lookup uses the same parent rule as everything else."""
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import app.main as main_mod
+    data = {
+        "machine": [{"uuid": "m1", "name": "Sys", "source": "system"},
+                    {"uuid": "m2", "name": "Mine", "source": "user", "inherits": "Sys"}],
+        "process": [{"uuid": "p0", "name": "Other", "compatible_printers": ["Someone"]},
+                    {"uuid": "p1", "name": "For Sys", "compatible_printers": ["Sys"]}],
+        "filament": [{"uuid": "f0", "name": "F Other", "compatible_printers": ["Someone"]},
+                     {"uuid": "f1", "name": "F Sys", "compatible_printers": ["Sys"]}],
+    }
+    monkeypatch.setattr(main_mod, "catalog", SimpleNamespace(is_built=True, as_dict=lambda: data))
+    body = TestClient(main_mod.app).get("/api/v1/test/known-profile", params={"machine_name": "Mine"}).json()
+    assert (body["process_uuid"], body["filament_uuid"]) == ("p1", "f1")

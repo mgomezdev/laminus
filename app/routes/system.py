@@ -13,6 +13,7 @@ from fastapi import HTTPException
 from fastapi.responses import HTMLResponse
 
 import app.main as main
+from app.profile_catalog import compatible_with
 
 
 @main.app.get("/openapi-v1.json", include_in_schema=False)
@@ -223,8 +224,7 @@ async def test_known_profile(machine_name: str | None = None):
         machine = machines[0]
 
     def _compatible(entry: dict) -> bool:
-        cp = entry.get("compatible_printers", [])
-        return not cp or machine["name"] in cp
+        return compatible_with(entry, machine)
 
     process = next((p for p in processes if _compatible(p)), processes[0])
     filament = next((f for f in filaments if _compatible(f)), filaments[0])
