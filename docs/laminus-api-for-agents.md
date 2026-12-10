@@ -122,6 +122,10 @@ list pages; kept after the artifact is downloaded):
   `POST /api/v1/profiles/models/variants`: model/nozzle discovery.
 - `GET /api/v1/profiles/machines/{ref}/presets` and
   `GET /api/v1/profiles/machines/{ref}/supports`: compatible presets and bed checks.
+  Compatibility follows OrcaSlicer: a preset is compatible when its `compatible_printers` is empty or names the machine,
+  or - for a user machine only - names the machine's direct parent (machine entries carry `inherits`). Universal presets
+  apply within the shared library, user presets, and the machine's own vendor bundle (a user machine's parent's bundle).
+  Slice start (`POST /api/v1/jobs`) checks the process with the same rule.
 
 Neutral model references use `<kind>:<slug(name)>`. Responses expose catalog
 version/staleness. Prefer thin user presets using `inherits` so vendor fixes can

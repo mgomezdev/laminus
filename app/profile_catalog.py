@@ -203,9 +203,35 @@ def resolve_inheritance(
 
 # Bump when catalog entries gain/change fields, so a cache written by older code is rebuilt
 # rather than served without them (the cache key only tracks profile *files*).
-_CACHE_SCHEMA = 6  # 6: catalog listings use the same unique UUIDs as detail lookups
+_CACHE_SCHEMA = 7  # 7: machine entries carry their direct parent (`inherits`) for Orca's parent-printer compatibility
 
 SYSTEM_PROFILE_TYPES = ("machine", "process", "filament")
+
+
+def names_machine(entry: dict, machine: dict) -> bool:
+    """Does `entry`'s `compatible_printers` name `machine`? OrcaSlicer's rule (Preset.cpp `is_compatible_with_printer` /
+    `is_compatible_with_parent_printer`): the machine's own name, or - for a user (non-system) machine only - its *direct*
+    parent's name (`inherits`). Orca checks one level only, so a user machine built on another user machine gets no more."""
+    compat = entry.get("compatible_printers") or []
+    if machine.get("name") in compat:
+        return True
+    parent = machine.get("inherits")
+    return machine.get("source") == "user" and bool(parent) and parent in compat
+
+
+def compatible_with(entry: dict, machine: dict) -> bool:
+    """An empty `compatible_printers` is compatible with every machine; otherwise `names_machine`."""
+    return not entry.get("compatible_printers") or names_machine(entry, machine)
+
+
+def _direct_parent(filepath: str) -> Optional[str]:
+    """The `inherits` written in the file itself (resolution drops it); None when absent or unreadable."""
+    try:
+        with open(filepath, "r", encoding="utf-8") as fh:
+            parent = json.load(fh).get("inherits")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return parent if isinstance(parent, str) and parent.strip() else None
 
 # Upper bound on lazily-resolved presets held in memory. A slice job touches a machine,
 # a process and a handful of filaments, so this is generous; it exists only to stop a
@@ -303,6 +329,8 @@ class ProfileCatalog:
                             filepath, name_index, _resolved_cache=resolved_cache,
                         )
                         entry = self._make_entry(resolved, ptype, source, rel_path)
+                        if ptype == "machine" and (parent := _direct_parent(filepath)):
+                            entry["inherits"] = parent
                     except Exception as exc:
                         logger.warning("Skipping '%s': %s", filepath, exc)
                         broken.append({
@@ -455,12 +483,11 @@ class ProfileCatalog:
             self._dict_cache = result
         if manufacturer and model and nozzle:
             machine_entry = self.get_machine(manufacturer, model, nozzle)
-            machine_name = machine_entry["name"] if machine_entry else None
             for ptype in ("process", "filament"):
                 result[ptype] = [
                     e for e in result[ptype]
                     if not e.get("compatible_printers")
-                    or (machine_name and machine_name in e["compatible_printers"])
+                    or (machine_entry is not None and names_machine(e, machine_entry))
                 ]
         return result
 

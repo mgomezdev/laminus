@@ -192,3 +192,33 @@ def test_slice_start_3mf_path_hands_the_rewritten_settings_to_the_slice_task(pro
         main_mod.catalog = original_catalog
         for jid in set(main_mod.jobs) - before:
             main_mod.jobs.pop(jid, None)
+
+
+def test_slice_start_accepts_a_process_naming_the_user_machines_parent(profile_tree, monkeypatch):
+    """A user machine built on a system machine may slice with that machine's processes (Orca's parent-printer rule);
+    a process naming some other printer is still refused."""
+    import json, os
+    cat = ProfileCatalog(system_dir=profile_tree["system_dir"], user_dir=profile_tree["user_dir"])
+    cat.build()
+    parent = cat.as_dict()["machine"][0]["name"]
+    write_json(os.path.join(profile_tree["user_dir"], "default", "machine", "My Printer.json"),
+               {"name": "My Printer", "inherits": parent})
+    write_json(os.path.join(profile_tree["user_dir"], "default", "process", "Other Only.json"),
+               {"name": "Other Only", "layer_height": 0.2, "compatible_printers": ["Someone Else"]})
+    cat = ProfileCatalog(system_dir=profile_tree["system_dir"], user_dir=profile_tree["user_dir"])
+    cat.build()
+    data = cat.as_dict()
+    mine = next(m for m in data["machine"] if m["name"] == "My Printer")
+    ok = next(p for p in data["process"] if parent in (p.get("compatible_printers") or []))
+    bad = next(p for p in data["process"] if p["name"] == "Other Only")
+    main_mod.catalog = cat
+    client = TestClient(main_mod.app)
+
+    def start(process):
+        return client.post("/api/v1/jobs", files={"file": ("bad.stl", b"", "application/octet-stream")},
+                           data={"machine_uuid": mine["uuid"], "process_uuid": process["uuid"],
+                                 "filament_uuids": f'["{data["filament"][0]["uuid"]}"]', "plate": "1"})
+    refused = start(bad)
+    assert refused.status_code == 422 and "not compatible" in refused.json()["error"]["message"]
+    passed = start(ok)          # gets past the compatibility check; the empty STL then fails to parse
+    assert passed.status_code == 422 and "STL" in passed.json()["error"]["message"]

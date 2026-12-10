@@ -421,3 +421,38 @@ def test_broken_reports_reason_and_survives_cache(profile_tree, tmp_path):
         cache_path, "key1", profile_tree["system_dir"], profile_tree["user_dir"],
     )
     assert loaded.broken == cat.broken
+
+
+def test_filter_by_machine_tuple_includes_presets_naming_a_user_machines_parent(profile_tree):
+    """A user machine built on a system machine also gets the presets that name that parent (Orca's parent-printer rule)."""
+    write_json(f"{profile_tree['user_dir']}/default/machine/Bambu Lab P1S Custom 0.4 nozzle.json",
+               {"name": "Bambu Lab P1S Custom 0.4 nozzle", "inherits": "Bambu Lab P1S 0.4 nozzle"})
+    cat = ProfileCatalog(system_dir=profile_tree["system_dir"], user_dir=profile_tree["user_dir"])
+    cat.build()
+    data = cat.as_dict(manufacturer="Bambu Lab", model="P1S Custom", nozzle="0.4")
+    assert "0.20mm Standard @BBL X1E" in {p["name"] for p in data["process"]}
+    assert "Bambu PLA Basic @BBL X1E 0.4 nozzle" in {f["name"] for f in data["filament"]}
+
+
+def test_retarget_compat_warnings_follow_the_parent_rule(profile_tree, tmp_path, monkeypatch):
+    """An embedded process naming the target user machine's parent is compatible (no warning); one naming another printer warns."""
+    import json
+    import zipfile
+    import app.main as main_mod
+    from app.routes.projects import _Retarget
+    write_json(f"{profile_tree['user_dir']}/default/machine/My Printer.json",
+               {"name": "My Printer", "inherits": "Bambu Lab P1S 0.4 nozzle"})
+    write_json(f"{profile_tree['user_dir']}/default/process/Other Only.json",
+               {"name": "Other Only", "compatible_printers": ["Someone Else"]})
+    cat = ProfileCatalog(system_dir=profile_tree["system_dir"], user_dir=profile_tree["user_dir"])
+    cat.build()
+    monkeypatch.setattr(main_mod, "catalog", cat)
+    mine = next(m for m in cat.as_dict()["machine"] if m["name"] == "My Printer")
+
+    def warnings(process_name):
+        path = tmp_path / f"{process_name}.3mf"
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("Metadata/project_settings.config", json.dumps({"print_settings_id": process_name}))
+        return _Retarget(machine=mine).compat_warnings(str(path))
+    assert warnings("0.20mm Standard @BBL X1E") == []
+    assert len(warnings("Other Only")) == 1

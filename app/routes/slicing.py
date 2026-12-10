@@ -18,6 +18,7 @@ from typing import Optional
 from fastapi import UploadFile, File, Form, BackgroundTasks, HTTPException
 from fastapi.responses import FileResponse, Response
 from app.project_config_builder import build_project_settings, embed_project_settings, replace_bambu_auto_sentinels
+from app.profile_catalog import compatible_with
 from app import object_labels as _labels
 from app.plate_extract import (
     extract_plate as _extract_plate, retarget_plate as _retarget_plate,
@@ -378,8 +379,7 @@ async def start_slice(
         filament_entries.append(fe)
 
     machine_name = machine_entry["name"]
-    compat = process_entry.get("compatible_printers", [])
-    if compat and machine_name not in compat:
+    if not compatible_with(process_entry, machine_entry):
         raise HTTPException(
             status_code=422,
             detail=f"Process '{process_entry['name']}' is not compatible with '{machine_name}'.",
