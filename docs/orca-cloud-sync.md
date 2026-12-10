@@ -73,6 +73,7 @@ laminus running and a real browser on the card:
 | Pair again | yes, sync ok |
 | Restart laminus, sync | yes, stored pairing reused |
 | Disconnect | tokens and folder gone |
+| Slice a cube: built-in X1C + cloud process + cloud filament, real Orca 2.4.2 | 0.16 mm layers, 215 °C, the cloud start G-code ran |
 
 `tests/test_orca_cloud_api.py` pins this with an in-memory fake, including token rotation
 (the new pair is on disk even when the pull after the refresh fails).

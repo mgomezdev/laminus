@@ -8,6 +8,12 @@ import zipfile
 _STRIP_KEYS = {
     "inherits", "compatible_printers", "compatible_printers_condition",
     "is_custom_defined", "from", "instantiation",
+    # Preset metadata, not print settings. OrcaSlicer's JSON loader reads these as plain
+    # strings: one sent as a list (the per-filament merge below made them lists) throws
+    # "type must be string, but is array", the whole project config is dropped, and the
+    # slice silently runs on Orca's built-in defaults.
+    "name", "type", "setting_id", "filament_id", "base_id", "description", "url",
+    "includes", "renamed_from", "user_id", "updated_time",
 }
 
 def build_project_settings(machine: dict, process: dict, filaments: list[dict]) -> dict:
@@ -36,7 +42,14 @@ def build_project_settings(machine: dict, process: dict, filaments: list[dict]) 
             values.append(val)
         config[key] = values
 
+    config["name"] = "project_settings"  # what OrcaSlicer itself writes into a 3MF
     config["from"] = "user"
+    # Preset names, as Orca records them (also shown in the G-code header).
+    config.setdefault("printer_settings_id", machine.get("name", ""))
+    config.setdefault("print_settings_id", process.get("name", ""))
+    config.setdefault("filament_settings_id", [f.get("name", "") for f in filaments])
+    if any(f.get("filament_id") for f in filaments):
+        config.setdefault("filament_ids", [f.get("filament_id", "") for f in filaments])
     config.setdefault("version", process.get("version", machine.get("version", "1.0.0")))
     # OrcaSlicer CLI -51: if machine_start_gcode uses M83 (relative extrusion),
     # layer_gcode must contain G92 E0 or the slicer aborts. Docker AppImage profiles

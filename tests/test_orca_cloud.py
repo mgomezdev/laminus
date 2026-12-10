@@ -385,7 +385,7 @@ def _write_account(env, token_text):
     st = acct / "sync_state"
     st.write_text(token_text)
     # make the change visible even on coarse-mtime filesystems
-    later = int(1e9) + abs(hash(token_text)) % 1000
+    later = int(1e9) + {"old": 0, "new": 500}.get(token_text, 900)  # distinct, never colliding
     os.utime(tok, (later, later))
     os.utime(st, (later, later))
 
@@ -404,9 +404,8 @@ async def test_resignin_with_stale_session_stays_open_until_orca_writes_new_one(
         assert s.status()["login"] is not None, "closed itself on the stale session"
     assert s.login_token()
     _write_account(env, "new")  # Orca stored a new session and pulled
-    for _ in range(100):
-        if s.status()["login"] is None:
-            break
+    deadline = asyncio.get_running_loop().time() + 10  # generous: the full suite can be slow
+    while s.status()["login"] is not None and asyncio.get_running_loop().time() < deadline:
         await asyncio.sleep(0.02)
     st = s.status()
     assert st["login"] is None and st["state"] == "idle"

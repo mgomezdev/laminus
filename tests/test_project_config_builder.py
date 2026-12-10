@@ -107,3 +107,26 @@ def test_filament_key_present_when_at_least_one_filament_defines_it():
     fil_with_density = {**_filament(), "filament_density": 1.24}
     cfg = build_project_settings(_machine(), _process(), [_filament(), fil_with_density])
     assert cfg["filament_density"] == ["", 1.24]
+
+
+def test_preset_metadata_never_sent_as_lists():
+    """OrcaSlicer reads name/type/setting_id/... as strings; a list makes it throw, drop the
+    whole project config, and slice on built-in defaults (seen with Orca 2.4.2)."""
+    fil = {**_filament(), "type": "filament", "setting_id": "GFSA00", "filament_id": "GFA00",
+           "description": "d", "base_id": "x"}
+    proc = {**_process(), "type": "process", "setting_id": "GP004"}
+    cfg = build_project_settings({**_machine(), "type": "machine"}, proc, [fil, fil])
+    for key in ("type", "setting_id", "filament_id", "description", "base_id"):
+        assert key not in cfg
+    assert cfg["name"] == "project_settings"
+    assert cfg["print_settings_id"] == "0.20mm Standard"
+    assert cfg["printer_settings_id"] == "Bambu Lab P1S 0.4 nozzle"
+    assert cfg["filament_settings_id"] == ["Bambu PLA Basic", "Bambu PLA Basic"]
+    assert cfg["filament_ids"] == ["GFA00", "GFA00"]
+    meta = {"version", "name", "from"}
+    assert all(isinstance(cfg[k], str) for k in meta)
+
+
+def test_preset_own_settings_id_kept():
+    proc = {**_process(), "print_settings_id": "Cloud Name"}
+    assert build_project_settings(_machine(), proc, [_filament()])["print_settings_id"] == "Cloud Name"
