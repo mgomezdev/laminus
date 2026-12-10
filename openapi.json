@@ -1126,7 +1126,7 @@
           "orca-cloud"
         ],
         "summary": "Pull Orca Cloud presets now",
-        "description": "Runs OrcaSlicer headlessly against the stored session until its startup preset pull finishes (about 5-60 s: short once Orca's files are warm), then stops it. Blocks until done. A catalog rebuild starts automatically when any preset changed. 409 while a sign-in session or another sync is running; 400 when not signed in.",
+        "description": "`api` mode (default): one full pull through Orca Cloud's external-app API, about 1 s. `gui` mode: runs OrcaSlicer headlessly until its startup preset pull finishes (about 5-60 s), then stops it. Blocks until done. A catalog rebuild starts automatically when any preset changed. 409 while a sign-in/pairing session or another sync is running; 400 when not signed in.",
         "operationId": "orca_cloud_sync_api_orca_cloud_sync_post",
         "responses": {
           "200": {
@@ -1145,8 +1145,8 @@
         "tags": [
           "orca-cloud"
         ],
-        "summary": "Open an Orca sign-in session",
-        "description": "Starts OrcaSlicer's own window on a private display and shares it through the browser at `/orca-cloud/login`. Click **Login / Register** in that window and sign in as on the desktop. The session closes on its own once Orca has stored the sign-in and finished its first pull (or after 15 minutes).",
+        "summary": "Start pairing / open an Orca sign-in session",
+        "description": "`api` mode (default): asks Orca Cloud for a pairing code and returns `pairing` (`user_code`, `verification_uri_complete`, `expires_at`). Approve that code in your Orca Cloud account; laminus polls, stores the read-only token pair and runs the first sync. `GET /api/orca-cloud/status` shows progress and `pairing_error`.\n\n`gui` mode: starts OrcaSlicer's own window on a private display and shares it through the browser at `/orca-cloud/login`. Click **Login / Register** in that window and sign in as on the desktop. The session closes on its own once Orca has stored the sign-in and finished its first pull (or after 15 minutes).",
         "operationId": "orca_cloud_login_start_api_orca_cloud_login_start_post",
         "responses": {
           "200": {

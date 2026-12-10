@@ -276,6 +276,7 @@ def client(env, monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
     import app.main as m
     monkeypatch.setattr(m, "orca_cloud", env["sync"])
+    monkeypatch.setattr(m, "ORCA_CLOUD_MODE", "gui")
     monkeypatch.setattr(m, "NOVNC_DIR", str(tmp_path / "no-novnc"))
     return TestClient(m.app)
 

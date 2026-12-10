@@ -13,11 +13,12 @@ from collections import OrderedDict, deque
 from contextlib import asynccontextmanager, contextmanager
 from typing import Dict, List, Optional
 from pydantic import BaseModel, Field
-from fastapi import FastAPI, UploadFile, File, Form, BackgroundTasks, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, FileResponse, StreamingResponse, JSONResponse, Response
+from fastapi import FastAPI, UploadFile, File, Form, BackgroundTasks, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import HTMLResponse, FileResponse, StreamingResponse, JSONResponse, Response, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 from app.profile_catalog import ProfileCatalog
 from app.orca_cloud import OrcaCloudSync
+from app.orca_cloud_api import CloudError, OrcaCloudPairing
 from app.project_config_builder import build_project_settings, embed_project_settings
 from app import preview_3mf as _preview
 from app import subset_3mf as _subset
@@ -62,8 +63,15 @@ SLICE_TIMEOUT = int(os.environ.get("SLICE_TIMEOUT_SECONDS", "600"))
 ARRANGE_TIMEOUT = int(os.environ.get("ARRANGE_TIMEOUT_SECONDS", "120"))
 JOB_LOG_MAX_LINES = int(os.environ.get("JOB_LOG_MAX_LINES", "2000"))
 
-# Orca Cloud preset sync (see app/orca_cloud.py). OrcaSlicer itself does the sync; laminus
-# only runs it and reads what it writes into USER_CONFIG_DIR/orca-cloud/<account>/.
+# Orca Cloud preset sync. Two modes, both writing USER_CONFIG_DIR/orca-cloud/<account>/:
+#   api (default): pair once with a code, then pull through Orca Cloud's external-app API
+#                  (app/orca_cloud_api.py). No OrcaSlicer process runs.
+#   gui:           run the installed OrcaSlicer GUI headless and let it sync
+#                  (app/orca_cloud.py). Fallback if the external API goes away.
+ORCA_CLOUD_MODE = os.environ.get("ORCA_CLOUD_MODE", "api").strip().lower()
+if ORCA_CLOUD_MODE not in ("api", "gui"):
+    logging.getLogger("laminus").warning("ORCA_CLOUD_MODE=%r is not api or gui; using api", ORCA_CLOUD_MODE)
+    ORCA_CLOUD_MODE = "api"
 ORCA_CLOUD_ENABLED = os.environ.get("ORCA_CLOUD_ENABLED", "1") not in ("0", "false", "no")
 ORCA_CLOUD_DATADIR = os.environ.get("ORCA_CLOUD_DATADIR", os.path.join(CONFIG_DIR, "orca-cloud"))
 def _env_minutes(name: str, default: int) -> int:
@@ -2712,16 +2720,29 @@ async def test_known_profile(machine_name: str | None = None):
 # Orca Cloud preset sync
 # ---------------------------------------------------------------------------
 
-orca_cloud = OrcaCloudSync(
-    datadir=ORCA_CLOUD_DATADIR,
-    synced_user_dir=os.path.join(USER_CONFIG_DIR, "orca-cloud"),
-    on_changed=lambda: _trigger_catalog_rebuild(),
-    url_overrides={
-        "orca_api_url": os.environ.get("ORCA_CLOUD_API_URL", ""),
-        "orca_auth_url": os.environ.get("ORCA_CLOUD_AUTH_URL", ""),
-        "orca_cloud_url": os.environ.get("ORCA_CLOUD_WEB_URL", ""),
-    },
-)
+def _make_orca_cloud():
+    synced = os.path.join(USER_CONFIG_DIR, "orca-cloud")
+    if ORCA_CLOUD_MODE == "gui":
+        return OrcaCloudSync(
+            datadir=ORCA_CLOUD_DATADIR,
+            synced_user_dir=synced,
+            on_changed=lambda: _trigger_catalog_rebuild(),
+            url_overrides={
+                "orca_api_url": os.environ.get("ORCA_CLOUD_API_URL", ""),
+                "orca_auth_url": os.environ.get("ORCA_CLOUD_AUTH_URL", ""),
+                "orca_cloud_url": os.environ.get("ORCA_CLOUD_WEB_URL", ""),
+            },
+        )
+    return OrcaCloudPairing(
+        datadir=ORCA_CLOUD_DATADIR,
+        synced_user_dir=synced,
+        on_changed=lambda: _trigger_catalog_rebuild(),
+        api_base=os.environ.get("ORCA_CLOUD_API_URL", ""),
+        client_id=os.environ.get("ORCA_CLOUD_CLIENT_ID", ""),
+    )
+
+
+orca_cloud = _make_orca_cloud()
 
 
 def _require_cloud():
@@ -2753,9 +2774,10 @@ async def orca_cloud_status():
     tags=["orca-cloud"],
     summary="Pull Orca Cloud presets now",
     description=(
-        "Runs OrcaSlicer headlessly against the stored session until its startup preset pull "
-        "finishes (about 5-60 s: short once Orca's files are warm), then stops it. Blocks until done. A catalog rebuild "
-        "starts automatically when any preset changed. 409 while a sign-in session or "
+        "`api` mode (default): one full pull through Orca Cloud's external-app API, about 1 s. "
+        "`gui` mode: runs OrcaSlicer headlessly until its startup preset pull finishes "
+        "(about 5-60 s), then stops it. Blocks until done. A catalog rebuild starts "
+        "automatically when any preset changed. 409 while a sign-in/pairing session or "
         "another sync is running; 400 when not signed in."
     ),
 )
@@ -2772,16 +2794,27 @@ async def orca_cloud_sync():
 @app.post(
     "/api/orca-cloud/login/start",
     tags=["orca-cloud"],
-    summary="Open an Orca sign-in session",
+    summary="Start pairing / open an Orca sign-in session",
     description=(
-        "Starts OrcaSlicer's own window on a private display and shares it through the "
+        "`api` mode (default): asks Orca Cloud for a pairing code and returns `pairing` "
+        "(`user_code`, `verification_uri_complete`, `expires_at`). Approve that code in your "
+        "Orca Cloud account; laminus polls, stores the read-only token pair and runs the first "
+        "sync. `GET /api/orca-cloud/status` shows progress and `pairing_error`.\n\n"
+        "`gui` mode: starts OrcaSlicer's own window on a private display and shares it through the "
         "browser at `/orca-cloud/login`. Click **Login / Register** in that window and sign "
         "in as on the desktop. The session closes on its own once Orca has stored the "
         "sign-in and finished its first pull (or after 15 minutes)."
     ),
 )
-async def orca_cloud_login_start():
+async def orca_cloud_login_start(request: Request):
     _require_cloud()
+    if ORCA_CLOUD_MODE == "api":
+        if orca_cloud.status()["state"] == "syncing":
+            raise HTTPException(status_code=409, detail="Orca Cloud is busy (syncing).")
+        try:
+            return await orca_cloud.start_pairing(instance_url=str(request.base_url).rstrip("/"))
+        except CloudError as e:
+            raise HTTPException(status_code=502, detail=str(e))
     if not os.path.isfile(os.path.join(NOVNC_DIR, "vnc.html")):
         raise HTTPException(status_code=501, detail=f"noVNC is not installed ({NOVNC_DIR}).")
     try:
@@ -2816,6 +2849,8 @@ async def orca_cloud_signout():
 @app.get("/orca-cloud/login", response_class=HTMLResponse, include_in_schema=False)
 async def orca_cloud_login_page(t: str = ""):
     _require_cloud()
+    if ORCA_CLOUD_MODE != "gui":
+        return RedirectResponse("/#orca-cloud")
     from urllib.parse import quote as _quote
     return HTMLResponse(_ORCA_LOGIN_PAGE.replace("__VNC_TOKEN__", _quote(t, safe="")))
 

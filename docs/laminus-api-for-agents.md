@@ -429,22 +429,27 @@ to confirm the new profile appears.
 
 ---
 
-## Orca Cloud presets (synced by OrcaSlicer itself)
+## Orca Cloud presets
 
 Presets the user saved in desktop OrcaSlicer, signed in to Orca Cloud, show up as ordinary
 user profiles (`source: "user"`, `rel_path` starting `orca-cloud/<account>/`). Use them like
 any other profile UUID. Design and limits: `docs/orca-cloud-sync.md`.
 
+`mode` in the status says how laminus syncs: `api` (default: paired with a code, reads
+Orca Cloud's external-app API) or `gui` (runs OrcaSlicer itself).
+
 | Call | Does |
 |---|---|
-| `GET /api/orca-cloud/status` | `state` (`idle`/`syncing`/`login`), `connected`, `accounts`, `profile_counts`, `last_sync` |
-| `POST /api/orca-cloud/sync` | Pull now. Blocks about 5-60 s. 400 when not signed in, 409 when busy |
-| `POST /api/orca-cloud/login/start` | Opens Orca's own sign-in window. A person must finish it at `/orca-cloud/login` |
-| `POST /api/orca-cloud/login/stop` | Closes that window |
-| `POST /api/orca-cloud/signout` | Forgets the session and removes the synced presets |
+| `GET /api/orca-cloud/status` | `mode`, `state` (`idle`/`syncing`/`pairing`/`login`), `connected`, `needs_signin`, `accounts`, `profile_counts`, `last_sync`, `pairing` (`user_code`, `verification_uri_complete`, `expires_at`), `pairing_error` |
+| `POST /api/orca-cloud/sync` | Pull now. `api`: about 1 s. `gui`: 5-60 s. 400 when not paired/signed in, 409 when busy |
+| `POST /api/orca-cloud/login/start` | `api`: starts pairing, returns `pairing`. `gui`: opens Orca's sign-in window at `viewer_url` |
+| `POST /api/orca-cloud/login/stop` | Cancels the pairing / closes the window |
+| `POST /api/orca-cloud/signout` | Forgets the pairing/session and removes the synced presets |
 
-An agent cannot sign in on the user's behalf. If `connected` is false, tell the user to
-open laminus and click **Sign in to Orca Cloud**.
+An agent cannot approve a pairing on the user's behalf. If `connected` is false, tell the
+user to open laminus and click **Pair with Orca Cloud** (or **Pair again** when
+`needs_signin` is true), or relay `pairing.user_code` and `pairing.verification_uri_complete`
+after calling `login/start`.
 
 ---
 

@@ -1,9 +1,87 @@
 # Orca Cloud preset sync
 
 Presets a user saves in desktop OrcaSlicer (2.4+, signed in to Orca Cloud) become slicable
-profiles in laminus, and from there in Themis.
+profiles in laminus, and from there in Themis. Two modes, set with `ORCA_CLOUD_MODE`:
 
-## How it works: OrcaSlicer does the syncing
+| | `api` (default) | `gui` (fallback) |
+|---|---|---|
+| How | Pair once with a code; laminus reads Orca Cloud's external-app API | laminus runs the installed OrcaSlicer GUI headless and lets it sync |
+| Sign-in | Approve a short code in your Orca Cloud account | Sign in inside Orca's own window, streamed to the browser |
+| Sync cost | One HTTPS request, about 0.1 s | Full Orca start, about 0.9 GB RAM for 5-6 s |
+| Breaks when | Orca Cloud changes its external API | Orca stops writing the log lines laminus waits for |
+| Code | `app/orca_cloud_api.py`, `app/orca_preset_convert.py` | `app/orca_cloud.py` |
+
+Both write the same tree, so the catalog does not care which one ran:
+
+```
+/config/user/orca-cloud/<account>/{machine,process,filament}/<name>.json
+```
+
+## api mode: pairing with a code
+
+This is the mechanism Bambuddy and BamDude use (OAuth 2.0 device authorization, RFC 8628).
+Orca Cloud has no public developer guide yet; the details below come from those projects'
+code and from OrcaSlicer issue #14028, where the Orca team said they welcome third-party
+integrations.
+
+- **App ID.** Every pairing and refresh call carries a public `client_id` (`oc_app_...`)
+  issued by the Orca team. **laminus currently reuses Bambuddy's**, with the owner's
+  consent, so the Orca Cloud approval screen and connected-apps list may name Bambuddy.
+  TODO: when the Orca team issues an ID for laminus, change `DEFAULT_CLIENT_ID` in
+  `app/orca_cloud_api.py` (or set `ORCA_CLOUD_CLIENT_ID`). Every install then pairs again.
+- **Pair.** `POST /api/orca-cloud/login/start` asks `POST /oauth/device/code` (scope
+  `sync:read`, read-only) for a code. The card shows the code and a link to Orca Cloud; the
+  owner approves it there. laminus polls `POST /oauth/token` until it gets a token pair
+  (codes live 10 min), looks up the account id (`GET /api/v1/external-apps/me`) and runs
+  the first sync.
+- **Tokens.** Stored in `/config/orca-cloud/api-session.json` (mode 0600). The access token
+  lives about 24 h; the refresh token is single-use and rotates. Replaying a spent one
+  revokes the pairing, so laminus writes each new pair to disk before using it. A pull
+  answered 401 gets one refresh and one retry.
+- **Sync.** `GET /api/v1/external/sync/pull` with no cursor returns the full snapshot, as
+  OrcaSlicer itself does at startup. laminus writes each preset and removes any file in the
+  account folder the snapshot no longer has (cloud deletes and renames). An answer of the
+  wrong shape changes nothing. Background sync: 60 s after boot, then every
+  `ORCA_CLOUD_SYNC_INTERVAL_MINUTES`.
+- **Format.** Orca Cloud stores each preset as a flat map of strings in Orca's serialized
+  form (`"215,220"`, string lists as `"a";"b"` with C escapes). OrcaSlicer reads a string
+  for any option, so a value kept as text still slices correctly. laminus turns list
+  options into JSON lists anyway, so the catalog and the neutral API see the same shape as
+  a preset saved by desktop Orca. Which options are lists comes from
+  `app/orca_option_types.json`, generated from Orca's `PrintConfig.cpp` by
+  `scripts/gen_orca_option_types.py`. Regenerate it after bumping `ORCA_VERSION`; an
+  option missing from it stays a string. Desktop Orca drops a start G-code whose cloud
+  value starts with `;`; laminus keeps it.
+- **Revoked.** If the owner removes the app in Orca Cloud, or a refresh is refused, the
+  sync reports "pair again", `needs_signin` turns true, background syncs pause and the
+  synced presets stay. **Disconnect** deletes the tokens and the account folder. It does
+  not tell Orca Cloud, so the owner also removes the app from their connected apps.
+- **Cloudflare** in front of `api.orcaslicer.com` rejects Python's default User-Agent;
+  laminus sends `Laminus/1.0`.
+
+### Verified (api mode)
+
+Against `scripts/orca_cloud_fake_server.py`, which implements the same endpoints, with
+laminus running and a real browser on the card:
+
+| Check | Result |
+|---|---|
+| Pair: code shown, approve in the "cloud" tab, card turns connected | yes, first sync ran on its own |
+| Presets in `GET /api/profiles` | yes (3) |
+| Cloud edit / delete / rename / `../../evil/PLA` | 205 °C written / file removed / old name gone / `filament/PLA.json` |
+| Revoke on the cloud side, then sync | fails with "pair again", presets kept |
+| Pair again | yes, sync ok |
+| Restart laminus, sync | yes, stored pairing reused |
+| Disconnect | tokens and folder gone |
+
+`tests/test_orca_cloud_api.py` pins this with an in-memory fake, including token rotation
+(the new pair is on disk even when the pull after the refresh fails).
+
+**Not verified: the real Orca Cloud.** This sandbox cannot reach `*.orcaslicer.com`. The
+endpoints, parameters and token rules match Bambuddy's working client, but laminus has
+not paired with a real account yet. First real pairing will show it.
+
+## gui mode: OrcaSlicer does the syncing
 
 laminus does not implement the Orca Cloud protocol. It runs the OrcaSlicer it already
 installs (the GUI, under Xvfb) against a dedicated datadir and lets Orca sign in, pull,
@@ -56,7 +134,7 @@ shows "Login information expired": click OK, then Login / Register.
 `orca-cloud/<account>/` folders. It deletes nothing else, and it never follows a symlink
 out of the synced dir.
 
-## What was verified, and how
+## What was verified in gui mode, and how
 
 Verified against a real OrcaSlicer 2.4.2 AppImage, headless, pointed at
 `scripts/orca_cloud_fake_server.py` through Orca's own `orca_api_url` / `orca_auth_url` /
@@ -87,7 +165,7 @@ during development.
 
 ```bash
 python3 scripts/orca_cloud_fake_server.py 8765 &   # add --adopt after a restart to keep the session
-ORCA_CLOUD_API_URL=http://127.0.0.1:8765 ORCA_CLOUD_AUTH_URL=http://127.0.0.1:8765 \
+ORCA_CLOUD_MODE=gui ORCA_CLOUD_API_URL=http://127.0.0.1:8765 ORCA_CLOUD_AUTH_URL=http://127.0.0.1:8765 \
 ORCA_CLOUD_WEB_URL=http://127.0.0.1:8765 ORCA_CLOUD_SYNC_INTERVAL_MINUTES=0 \
   uvicorn app.main:app --port 5000
 # open /orca-cloud/login, click Login / Register: it signs in by itself
@@ -97,7 +175,7 @@ ORCA_CLOUD_WEB_URL=http://127.0.0.1:8765 ORCA_CLOUD_SYNC_INTERVAL_MINUTES=0 \
 
 Use a scratch `/config` for this. The run signs that datadir in to the fake account.
 
-## Not verified, and risks
+## gui mode: not verified, and risks
 
 - **Real Orca Cloud sign-in.** This sandbox cannot reach `*.orcaslicer.com`. Unknown: does
   Google/GitHub OAuth complete inside Orca's embedded WebKit when the redirect goes to
