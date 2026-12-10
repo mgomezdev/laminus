@@ -10,10 +10,11 @@ _STRIP_KEYS = {
     "is_custom_defined", "from", "instantiation",
     # Preset metadata, not print settings. OrcaSlicer's JSON loader reads these as plain
     # strings: one sent as a list (the per-filament merge below made them lists) throws
-    # "type must be string, but is array", the whole project config is dropped, and the
-    # slice silently runs on Orca's built-in defaults.
+    # "type must be string, but is array". Orca reads keys in alphabetical order and stops
+    # there, so every key after the bad one is silently dropped (a list "version" lost
+    # wall_loops, wall_sequence, z_hop, ...) and Orca's defaults run in their place.
     "name", "type", "setting_id", "filament_id", "base_id", "description", "url",
-    "includes", "renamed_from", "user_id", "updated_time",
+    "includes", "renamed_from", "user_id", "updated_time", "version",
 }
 
 def build_project_settings(machine: dict, process: dict, filaments: list[dict]) -> dict:

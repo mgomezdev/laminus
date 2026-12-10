@@ -127,6 +127,19 @@ def test_preset_metadata_never_sent_as_lists():
     assert all(isinstance(cfg[k], str) for k in meta)
 
 
+def test_filament_version_not_sent_as_list():
+    """A filament's "version" became ["2.4.0.0"] in the per-filament merge; Orca stopped
+    reading at it, dropping every later key (wall_loops stayed at Orca's default 2)."""
+    fil = {**_filament(), "version": "2.4.0.0"}
+    proc = {**_process(), "version": "2.3.0.0", "wall_loops": "5"}
+    cfg = build_project_settings(_machine(), proc, [fil, fil])
+    assert cfg["version"] == "2.3.0.0"
+    assert cfg["wall_loops"] == "5"
+    assert not any(isinstance(cfg.get(k), list) for k in (
+        "version", "name", "type", "from", "url", "setting_id", "filament_id",
+        "description", "instantiation", "inherits", "renamed_from"))
+
+
 def test_preset_own_settings_id_kept():
     proc = {**_process(), "print_settings_id": "Cloud Name"}
     assert build_project_settings(_machine(), proc, [_filament()])["print_settings_id"] == "Cloud Name"
