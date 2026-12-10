@@ -29,15 +29,28 @@ syncs. A preset renamed in the cloud gets a new UUID.
 x11vnc shares that display, and laminus relays it to the browser over one websocket
 (`/orca-cloud/vnc-ws`) to the noVNC page at `/orca-cloud/login`, so no extra port is
 needed. The user clicks **Login / Register** in Orca's own window and signs in as on the
-desktop. laminus closes the session once Orca has stored the session and written the
-account folder. A session that is never completed times out after 15 min.
+desktop. laminus closes the session once Orca has rewritten its session file and the
+account's `sync_state` (compared with their state when the session opened, so signing in
+again over a stale session works too). A session that is never completed times out after
+15 min. The viewer page and its websocket need the one-time token that `login/start`
+returns in `viewer_url`, and the websocket refuses a browser Origin that is not this host.
+The `/config/orca-cloud` layout is created by the first sign-in, not at boot.
 
 **Sync.** `POST /api/orca-cloud/sync` starts Orca headless. laminus waits for the log
 line Orca writes when its startup pull is done (`get_setting_list2 ret = N`), then waits
 for `reload_settings restore printer`, which Orca logs on its main thread after it has
-saved the files. Then laminus stops Orca. This takes about 5 s once Orca is warm. The
+saved the files. Before stopping Orca, laminus waits (up to 15 s) for Orca to rewrite its
+session file: Orca Cloud refresh tokens rotate on every use, and stopping Orca before it
+saves the new one would replay a spent token next time, which revokes the session. Then
+laminus stops Orca. This takes about 5–6 s once Orca is warm. The
 catalog rebuilds when any file changed. A background sync runs 60 s after boot and then
 every `ORCA_CLOUD_SYNC_INTERVAL_MINUTES` (30 by default; 0 turns it off).
+
+**Session refused.** When Orca logs `[auth] event=refresh_rejected`, the sync stops at once
+with "Orca Cloud refused the stored session; sign in again" and `needs_signin` turns true
+(also after two pulls in a row that did not finish). Background syncs then pause, existing
+presets stay, and the UI button reads **Sign in again**. In the sign-in window Orca first
+shows "Login information expired": click OK, then Login / Register.
 
 **Sign out.** `POST /api/orca-cloud/signout` deletes Orca's token files and the
 `orca-cloud/<account>/` folders. It deletes nothing else, and it never follows a symlink
@@ -58,6 +71,11 @@ Verified against a real OrcaSlicer 2.4.2 AppImage, headless, pointed at
 | Restart with no interaction reuses the stored session | yes |
 | Cloud edit propagates (215 → 205 °C) | yes |
 | Cloud delete removes the file | yes |
+| Cloud rename (new name, old file gone) | yes |
+| Odd name `../../evil/PLA` | stays inside the account folder (`filament/PLA.json`) |
+| Rotating refresh tokens over 3 syncs in a row | 17 refreshes, 0 reuse rejections |
+| Revoked session (server restarted without `--adopt`) | sync fails in 0.5 s, `needs_signin`, presets kept |
+| Sign in again over the revoked session, then sync | yes, 0 rejections after sign-in |
 | Orca pushes anything back during a sync run | no push requests seen |
 | Synced presets appear in `GET /api/profiles` | yes |
 
@@ -68,7 +86,7 @@ during development.
 ### Re-check after bumping ORCA_VERSION
 
 ```bash
-python3 scripts/orca_cloud_fake_server.py 8765 &
+python3 scripts/orca_cloud_fake_server.py 8765 &   # add --adopt after a restart to keep the session
 ORCA_CLOUD_API_URL=http://127.0.0.1:8765 ORCA_CLOUD_AUTH_URL=http://127.0.0.1:8765 \
 ORCA_CLOUD_WEB_URL=http://127.0.0.1:8765 ORCA_CLOUD_SYNC_INTERVAL_MINUTES=0 \
   uvicorn app.main:app --port 5000
@@ -89,8 +107,9 @@ Use a scratch `/config` for this. The run signs that datadir in to the fake acco
 - **Container recreate.** Orca derives its token-file key from `/etc/machine-id`.
   `entrypoint.sh` keeps one id in `/config/orca-cloud/machine-id` and installs it at each
   start. If `/etc/machine-id` is not writable, each recreate signs laminus out.
-- **Orca log markers are not an API.** If a new Orca stops logging `get_setting_list2 ret`,
-  syncs fail with "did not finish its preset pull in time". They fail loudly; nothing is
+- **Orca log markers are not an API.** laminus reads `get_setting_list2 ret = N`,
+  `reload_settings restore printer` and `[auth] event=refresh_rejected`. If a new Orca stops
+  logging the first, syncs fail with "did not finish its preset pull in time". They fail loudly; nothing is
   corrupted. The re-check above catches it before release.
 - **Name clashes.** A synced preset with the same `name` as a hand-made one in
   `/config/user/default` makes `inherits` lookups by that name ambiguous: the first one
@@ -100,7 +119,7 @@ Use a scratch `/config` for this. The run signs that datadir in to the fake acco
   concurrent slices. Orca also leaves `system/`, `ota/` and `printers/` in
   `/config/orca-cloud` (26 MB in total, measured). laminus keeps only the last 3 Orca logs
   there.
-- **The sign-in viewer has no password**, like the rest of the laminus API. Anyone who can
-  reach laminus while a sign-in session is open can use that Orca window.
+- **The sign-in viewer has no password**, like the rest of the laminus API. It needs the
+  one-time token from `login/start`, but anyone who can call `login/start` gets one.
 - **Pull only.** laminus never edits synced presets, so Orca has nothing to push. Two-way
   sync (presets created in laminus going to the cloud) is not built.

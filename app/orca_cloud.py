@@ -31,6 +31,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import shutil
 import signal
 import time
@@ -39,11 +40,15 @@ from typing import Awaitable, Callable, Optional
 
 logger = logging.getLogger("orcaslicer-api.orca_cloud")
 
-_SYNC_DONE_RE = re.compile(r"get_setting_list2 ret = (-?\d+)")
+_SYNC_DONE_RE = re.compile(rb"get_setting_list2 ret = (-?\d+)")
 # Logged on Orca's main thread after it has saved the pulled presets to disk. The
 # "cloud user preset number is" line comes earlier, from the sync thread, before any
 # file is written: stopping Orca on it loses the update (seen against 2.4.2).
-_SETTLED_RE = re.compile(r"reload_settings restore printer")
+_SETTLED_RE = re.compile(rb"reload_settings restore printer")
+_TOKEN_WRITE_WAIT_S = 15.0
+# Orca's own log line when the auth server refuses the stored refresh token (revoked,
+# already used, account changed). Definitive: the user has to sign in again.
+_AUTH_REJECTED_RE = re.compile(rb"\[auth\] event=refresh_rejected")
 _SETTLE_FALLBACK_S = 20.0
 _ACCOUNT_RE = re.compile(r"^[0-9a-fA-F-]{8,64}$")
 _PTYPES = ("machine", "process", "filament")
@@ -65,6 +70,7 @@ class SyncResult:
     finished_at: float
     changed: bool = False
     exit_marker: Optional[int] = None
+    auth_rejected: bool = False
 
     def as_dict(self) -> dict:
         return {
@@ -81,6 +87,12 @@ class _LoginSession:
     display: str = ""
     vnc_port: int = 0
     watcher: Optional[asyncio.Task] = None
+    # One-time secret the viewer's websocket must present (see main.orca_cloud_vnc_ws).
+    token: str = ""
+    # Session file / account pull markers as they were when the session opened: sign-in is
+    # complete only once Orca has written fresh ones, so a stale or revoked session on disk
+    # does not close a re-sign-in before anyone can click.
+    baseline: dict = field(default_factory=dict)
 
 
 class OrcaCloudSync:
@@ -116,6 +128,11 @@ class OrcaCloudSync:
         self._last: Optional[SyncResult] = None
         self._login: Optional[_LoginSession] = None
         self._proc: Optional[asyncio.subprocess.Process] = None
+        # Set when a sync run never saw Orca finish its pull: the stored session is most
+        # likely dead (revoked, rotated elsewhere, machine-id changed). Cleared by a good
+        # sync or a completed sign-in. Periodic syncs pause while it is set.
+        self.needs_signin = False
+        self._missed = 0
 
     # ------------------------------------------------------------------ layout
 
@@ -185,8 +202,37 @@ class OrcaCloudSync:
             and os.path.isdir(os.path.join(self.synced_user_dir, d))
         )
 
+    def _token_path(self) -> str:
+        return os.path.join(self.datadir, "orca_refresh_token.sec")
+
     def has_session(self) -> bool:
-        return os.path.exists(os.path.join(self.datadir, "orca_refresh_token.sec"))
+        return os.path.exists(self._token_path())
+
+    @staticmethod
+    def _mtime(path: str) -> int:
+        try:
+            return os.stat(path).st_mtime_ns
+        except OSError:
+            return 0
+
+    def _signin_markers(self) -> dict:
+        marks = {"token": self._mtime(self._token_path())}
+        for a in self.account_ids():
+            marks[a] = self._mtime(os.path.join(self.synced_user_dir, a, "sync_state"))
+        return marks
+
+    def unexpected_files(self) -> list[str]:
+        """Preset files Orca wrote anywhere but <account>/<type>/<name>.json. Orca names
+        files after cloud preset names; this is the check that none escaped that shape."""
+        bad = []
+        for root, _dirs, files in os.walk(self.synced_user_dir):
+            for f in files:
+                if not f.endswith(".json"):
+                    continue
+                rel = os.path.relpath(os.path.join(root, f), self.synced_user_dir).split(os.sep)
+                if len(rel) != 3 or rel[1] not in _PTYPES:
+                    bad.append("/".join(rel))
+        return sorted(bad)
 
     def profile_counts(self) -> dict:
         counts = {p: 0 for p in _PTYPES}
@@ -215,7 +261,8 @@ class OrcaCloudSync:
                      "expires_at": self._login.started_at + self.login_timeout}
         return {
             "state": self._state,
-            "connected": self.has_session() and bool(self.account_ids()),
+            "connected": self.has_session() and bool(self.account_ids()) and not self.needs_signin,
+            "needs_signin": self.needs_signin,
             "has_session": self.has_session(),
             "accounts": self.account_ids(),
             "profile_counts": self.profile_counts(),
@@ -256,9 +303,13 @@ class OrcaCloudSync:
             except asyncio.TimeoutError:
                 continue
 
-    def _newest_log(self, since: float) -> Optional[str]:
-        logs = [p for p in glob.glob(os.path.join(self.datadir, "log", "*")) if os.path.isfile(p)]
-        logs = [p for p in logs if os.path.getmtime(p) >= since - 1]
+    def _logs(self) -> set:
+        return {p for p in glob.glob(os.path.join(self.datadir, "log", "*")) if os.path.isfile(p)}
+
+    def _new_log(self, existing: set) -> Optional[str]:
+        """The log this run's Orca created. Never an earlier run's log, which holds that
+        run's completion marker."""
+        logs = self._logs() - existing
         return max(logs, key=os.path.getmtime) if logs else None
 
     def _prune_logs(self) -> None:
@@ -282,9 +333,28 @@ class OrcaCloudSync:
             finally:
                 self._state = "idle"
             self._last = result
+            if result.ok:
+                self.needs_signin = False
+                self._missed = 0
+            elif result.auth_rejected:
+                self.needs_signin = True
+            elif result.exit_marker is None and "not signed in" not in result.message:
+                # Twice in a row: one miss can be a network blip, two is a dead session.
+                self._missed += 1
+                if self._missed >= 2:
+                    self.needs_signin = True
             if result.changed and self.on_changed:
                 self.on_changed()
             return result
+
+    async def _wait_token_written(self, before: int, deadline: float) -> None:
+        until = min(deadline, time.time() + _TOKEN_WRITE_WAIT_S)
+        while time.time() < until:
+            if self._mtime(self._token_path()) != before:
+                await asyncio.sleep(0.5)  # atomic rename has landed; let the lock release
+                return
+            await asyncio.sleep(0.25)
+        logger.warning("Orca Cloud: session file not rewritten during the run; stopping anyway")
 
     async def _sync_locked(self) -> SyncResult:
         started = time.time()
@@ -292,6 +362,7 @@ class OrcaCloudSync:
             return SyncResult(False, "not signed in to Orca Cloud", started, time.time())
         self.ensure_layout()
         before = self._snapshot()
+        old_logs = self._logs()
         argv = [*self.display_wrapper, *self._orca_cmd()]
         self._proc = await self._spawn(argv)
         marker: Optional[int] = None
@@ -299,19 +370,24 @@ class OrcaCloudSync:
         deadline = started + self.sync_timeout
         log_path: Optional[str] = None
         offset = 0
-        tail = ""
+        tail = b""
         settle_until = 0.0
+        token_before = self._mtime(self._token_path())
+        rejected = False
         try:
             while time.time() < deadline:
                 if self._proc.returncode is not None:
                     break
-                log_path = log_path or self._newest_log(started)
+                log_path = log_path or self._new_log(old_logs)
                 if log_path:
                     with open(log_path, "rb") as fh:
                         fh.seek(offset)
-                        chunk = fh.read().decode("utf-8", errors="replace")
-                        offset += len(chunk.encode("utf-8", errors="replace"))
-                    tail = (tail + chunk)[-200_000:]
+                        raw = fh.read()
+                    offset += len(raw)
+                    if _AUTH_REJECTED_RE.search(raw):
+                        rejected = True
+                        break
+                    tail = (tail + raw)[-200_000:]
                     if marker is None:
                         m = _SYNC_DONE_RE.search(tail)
                         if m:
@@ -321,6 +397,10 @@ class OrcaCloudSync:
                     if marker is not None and _SETTLED_RE.search(tail):
                         settled = True
                     if marker is not None and (settled or time.time() >= settle_until):
+                        # Supabase rotates the refresh token on each use and revokes the
+                        # family if a spent one is replayed: never stop Orca before it has
+                        # written the rotated token back, or the next run signs us out.
+                        await self._wait_token_written(token_before, deadline)
                         break
                 await asyncio.sleep(0.5)
         finally:
@@ -329,6 +409,9 @@ class OrcaCloudSync:
             self._prune_logs()
         finished = time.time()
         changed = self._snapshot() != before
+        if rejected:
+            return SyncResult(False, "Orca Cloud refused the stored session; sign in again",
+                              started, finished, changed, marker, auth_rejected=True)
         if marker is None:
             return SyncResult(False, "Orca did not finish its preset pull in time (signed out, "
                               "or the cloud is unreachable); see the Orca log in the datadir",
@@ -336,6 +419,11 @@ class OrcaCloudSync:
         if marker != 0:
             return SyncResult(False, f"Orca reported preset pull error {marker}", started,
                               finished, changed, marker)
+        odd = self.unexpected_files()
+        if odd:
+            logger.warning("Orca Cloud: preset files outside <account>/<type>/: %s", odd)
+            return SyncResult(True, f"synced, but {len(odd)} file(s) in an unexpected place: "
+                              + ", ".join(odd[:3]), started, finished, changed, marker)
         return SyncResult(True, "synced", started, finished, changed, marker)
 
     # ------------------------------------------------------------------ login session
@@ -350,7 +438,8 @@ class OrcaCloudSync:
         try:
             self.ensure_layout()
             sess = _LoginSession(started_at=time.time(), display=self.vnc_display,
-                                 vnc_port=self.vnc_port)
+                                 vnc_port=self.vnc_port, token=secrets.token_urlsafe(24),
+                                 baseline=self._signin_markers())
             env = self._env()
             env["DISPLAY"] = self.vnc_display
             sess.procs.append(await self._spawn(
@@ -376,14 +465,23 @@ class OrcaCloudSync:
                 await asyncio.sleep(2.0)
                 if sess.procs and sess.procs[-1].returncode is not None:
                     break  # Orca window was closed
-                accts = self.account_ids()
-                if self.has_session() and accts and any(
-                    os.path.exists(os.path.join(self.synced_user_dir, a, "sync_state")) for a in accts
-                ):
+                if self._signin_completed(sess):
                     await asyncio.sleep(5.0)  # let the first pull finish writing
+                    self.needs_signin = False
                     break
         finally:
             await self._end_login(sess)
+
+    def _signin_completed(self, sess: _LoginSession) -> bool:
+        """Orca wrote a fresh session file AND a fresh pull marker for some account."""
+        now = self._signin_markers()
+        base = sess.baseline
+        if not now["token"] or now["token"] == base.get("token", 0):
+            return False
+        return any(v and v != base.get(k, 0) for k, v in now.items() if k != "token")
+
+    def login_token(self) -> Optional[str]:
+        return self._login.token if self._login is not None else None
 
     async def _end_login(self, sess: _LoginSession) -> None:
         if self._login is not sess:
@@ -428,6 +526,7 @@ class OrcaCloudSync:
                 if os.path.dirname(target) != root:
                     continue  # symlink escaping the synced dir: never follow it
                 shutil.rmtree(target)
+            self.needs_signin = False
         if self.on_changed:
             self.on_changed()
         return self.status()
@@ -442,7 +541,7 @@ class OrcaCloudSync:
         while True:
             await sleep(delay)
             delay = interval_s
-            if not self.has_session() or self._lock.locked():
+            if not self.has_session() or self.needs_signin or self._lock.locked():
                 continue
             try:
                 r = await self.sync()

@@ -1126,7 +1126,7 @@
           "orca-cloud"
         ],
         "summary": "Pull Orca Cloud presets now",
-        "description": "Runs OrcaSlicer headlessly against the stored session until its startup preset pull finishes (typically 30-60 s), then stops it. Blocks until done. A catalog rebuild starts automatically when any preset changed. 409 while a sign-in session or another sync is running; 400 when not signed in.",
+        "description": "Runs OrcaSlicer headlessly against the stored session until its startup preset pull finishes (about 5-60 s: short once Orca's files are warm), then stops it. Blocks until done. A catalog rebuild starts automatically when any preset changed. 409 while a sign-in session or another sync is running; 400 when not signed in.",
         "operationId": "orca_cloud_sync_api_orca_cloud_sync_post",
         "responses": {
           "200": {

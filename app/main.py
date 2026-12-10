@@ -66,7 +66,16 @@ JOB_LOG_MAX_LINES = int(os.environ.get("JOB_LOG_MAX_LINES", "2000"))
 # only runs it and reads what it writes into USER_CONFIG_DIR/orca-cloud/<account>/.
 ORCA_CLOUD_ENABLED = os.environ.get("ORCA_CLOUD_ENABLED", "1") not in ("0", "false", "no")
 ORCA_CLOUD_DATADIR = os.environ.get("ORCA_CLOUD_DATADIR", os.path.join(CONFIG_DIR, "orca-cloud"))
-ORCA_CLOUD_SYNC_INTERVAL = int(os.environ.get("ORCA_CLOUD_SYNC_INTERVAL_MINUTES", "30")) * 60
+def _env_minutes(name: str, default: int) -> int:
+    raw = os.environ.get(name, str(default))
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        logging.getLogger("laminus").warning("%s=%r is not a whole number of minutes; using %d", name, raw, default)
+        return default
+
+
+ORCA_CLOUD_SYNC_INTERVAL = _env_minutes("ORCA_CLOUD_SYNC_INTERVAL_MINUTES", 30) * 60
 NOVNC_DIR = os.environ.get("NOVNC_DIR", "/usr/share/novnc")
 
 catalog: Optional[ProfileCatalog] = None
@@ -105,11 +114,8 @@ async def lifespan(app: FastAPI):
     _catalog_task = asyncio.create_task(_build_catalog())
     sweep_task = asyncio.create_task(_evict_stale_jobs())
     cloud_task = None
-    if ORCA_CLOUD_ENABLED:
-        try:
-            orca_cloud.ensure_layout()
-        except OSError:
-            logger.warning("Orca Cloud: cannot prepare %s; sync disabled for this run", ORCA_CLOUD_DATADIR)
+    # No Orca Cloud layout at boot: /config/orca-cloud is created by the first sign-in, so an
+    # install that never uses the feature gets nothing new on its durable volume.
     if ORCA_CLOUD_ENABLED and ORCA_CLOUD_SYNC_INTERVAL > 0:
         cloud_task = asyncio.create_task(orca_cloud.run_periodic(ORCA_CLOUD_SYNC_INTERVAL))
     try:
@@ -2748,7 +2754,7 @@ async def orca_cloud_status():
     summary="Pull Orca Cloud presets now",
     description=(
         "Runs OrcaSlicer headlessly against the stored session until its startup preset pull "
-        "finishes (typically 30-60 s), then stops it. Blocks until done. A catalog rebuild "
+        "finishes (about 5-60 s: short once Orca's files are warm), then stops it. Blocks until done. A catalog rebuild "
         "starts automatically when any preset changed. 409 while a sign-in session or "
         "another sync is running; 400 when not signed in."
     ),
@@ -2784,7 +2790,7 @@ async def orca_cloud_login_start():
         raise HTTPException(status_code=409, detail=str(e))
     except FileNotFoundError as e:
         raise HTTPException(status_code=501, detail=f"Missing program for sign-in session: {e.filename}")
-    return {**st, "viewer_url": "/orca-cloud/login"}
+    return {**st, "viewer_url": f"/orca-cloud/login?t={orca_cloud.login_token()}"}
 
 
 @app.post("/api/orca-cloud/login/stop", tags=["orca-cloud"], summary="Close the sign-in session")
@@ -2808,9 +2814,10 @@ async def orca_cloud_signout():
 
 
 @app.get("/orca-cloud/login", response_class=HTMLResponse, include_in_schema=False)
-async def orca_cloud_login_page():
+async def orca_cloud_login_page(t: str = ""):
     _require_cloud()
-    return HTMLResponse(_ORCA_LOGIN_PAGE)
+    from urllib.parse import quote as _quote
+    return HTMLResponse(_ORCA_LOGIN_PAGE.replace("__VNC_TOKEN__", _quote(t, safe="")))
 
 
 @app.get("/orca-cloud/novnc/{path:path}", include_in_schema=False)
@@ -2825,8 +2832,20 @@ async def orca_cloud_novnc_static(path: str):
 
 @app.websocket("/orca-cloud/vnc-ws")
 async def orca_cloud_vnc_ws(ws: WebSocket):
-    """Bridge noVNC's websocket to the sign-in session's VNC server (localhost only)."""
-    if not ORCA_CLOUD_ENABLED or orca_cloud.status()["login"] is None:
+    """Bridge noVNC's websocket to the sign-in session's VNC server (localhost only).
+
+    The viewer shows Orca's whole window (file dialogs included) and carries what the owner
+    types to sign in, so it needs more than "can reach laminus": the one-time token handed
+    out by login/start, and a same-origin browser (CORS is open on the HTTP API, and
+    browsers send Origin on cross-site websocket upgrades)."""
+    import secrets as _secrets
+    from urllib.parse import urlparse as _urlparse
+    token = orca_cloud.login_token()
+    given = ws.query_params.get("t", "")
+    origin = ws.headers.get("origin")
+    same_origin = origin is None or _urlparse(origin).netloc == ws.headers.get("host", "")
+    if (not ORCA_CLOUD_ENABLED or token is None or not same_origin
+            or not _secrets.compare_digest(given, token)):
         await ws.close(code=1008)
         return
     proto = ws.headers.get("sec-websocket-protocol", "")
@@ -2878,9 +2897,9 @@ _ORCA_LOGIN_PAGE = """<!doctype html>
  iframe{flex:1;border:0;background:#000}
 </style></head><body>
 <header><b>Sign in to Orca Cloud</b>
-<span>This is OrcaSlicer running inside Laminus. Click <b>Login / Register</b> in the left panel and sign in. This window closes itself once your presets have synced.</span>
+<span>This is OrcaSlicer running inside Laminus. Click <b>Login / Register</b> in the left panel and sign in (if Orca says your login expired, click <b>OK</b> first). This window closes itself once your presets have synced.</span>
 <span id="state">waiting for sign-in</span><button onclick="stopIt()">Cancel</button></header>
-<iframe id="vnc" src="/orca-cloud/novnc/vnc.html?autoconnect=1&resize=scale&reconnect=1&path=orca-cloud/vnc-ws"></iframe>
+<iframe id="vnc" src="/orca-cloud/novnc/vnc.html?autoconnect=1&resize=scale&reconnect=1&path=orca-cloud/vnc-ws%3Ft%3D__VNC_TOKEN__"></iframe>
 <script>
 async function poll(){
   try{const r=await fetch('/api/orca-cloud/status');const s=await r.json();const el=document.getElementById('state');
