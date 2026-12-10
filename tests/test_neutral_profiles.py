@@ -247,3 +247,38 @@ def test_universal_presets_scoped_to_vendor_bundle(client, tree):
     names = {p["name"] for p in client.get(f"/api/v1/profiles/machines/{REF_P1S_04}/presets").json()["presets"]}
     assert "Prusa Universal" not in names
     assert {"Generic PLA", "My Process", "Universal"} <= names
+
+
+# ---- user machines built on a system machine (Orca's parent-printer rule) ----
+
+def test_user_machine_gets_presets_naming_its_direct_parent(client, tree):
+    """OrcaSlicer offers a user printer every preset that names its direct parent (`inherits`); vendor universals follow the
+    parent's bundle. A user machine built on another user machine gets only its own name (Orca checks one level)."""
+    u = tree["user_dir"] + "/default/machine"
+    write_json(f"{u}/My P1S.json", {"name": "My P1S", "inherits": P1S_04})
+    write_json(f"{u}/My P1S Fork.json", {"name": "My P1S Fork", "inherits": "My P1S"})
+    main_mod.catalog = _built(tree)
+    names = {p["name"] for p in client.get("/api/v1/profiles/machines/machine:my-p1s/presets").json()["presets"]}
+    assert {"0.20mm P1S", "PLA P1S+A1", "PLA Any", "Universal"} <= names
+    assert "0.30mm P1S 0.6" not in names
+    fork = {p["name"] for p in client.get("/api/v1/profiles/machines/machine:my-p1s-fork/presets").json()["presets"]}
+    assert "0.20mm P1S" not in fork and "PLA P1S+A1" not in fork
+    assert "Universal" not in fork            # scoped by itself (a user machine), not by a grandparent's bundle
+
+
+def test_system_machine_does_not_inherit_its_parents_presets(client, tree):
+    """The parent rule is for user machines only: a system machine whose `inherits` names another machine gets nothing extra."""
+    write_json(tree["system_dir"] + "/Bambu Lab/machine/Bambu Lab P1S Clone 0.4 nozzle.json",
+               {"name": "Bambu Lab P1S Clone 0.4 nozzle", "inherits": P1S_04})
+    main_mod.catalog = _built(tree)
+    names = {p["name"] for p in client.get("/api/v1/profiles/machines/machine:bambu-lab-p1s-clone-0.4-nozzle/presets")
+             .json()["presets"]}
+    assert "0.20mm P1S" not in names and "PLA P1S+A1" not in names
+
+
+def test_machine_entry_records_its_direct_parent(tree):
+    write_json(tree["user_dir"] + "/default/machine/My P1S.json", {"name": "My P1S", "inherits": P1S_04})
+    cat = _built(tree)
+    by = {m["name"]: m for m in cat.as_dict()["machine"]}
+    assert by["My P1S"]["inherits"] == P1S_04
+    assert "inherits" not in by[P1S_04]

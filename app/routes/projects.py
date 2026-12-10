@@ -12,6 +12,7 @@ import json
 from typing import List, Optional
 from fastapi import UploadFile, File, Form, BackgroundTasks, HTTPException
 from fastapi.responses import FileResponse
+from app.profile_catalog import compatible_with
 from app import preview_3mf as _preview
 from app import subset_3mf as _subset
 from app import manifest as _manifest
@@ -432,8 +433,7 @@ class _Retarget:
         out = []
         for kind, name, param in wanted:
             for e in main.catalog._catalog.get(kind, []):
-                compat = e.get("compatible_printers") or []
-                if e["name"] == name and compat and self.machine["name"] not in compat:
+                if e["name"] == name and not compatible_with(e, self.machine):
                     out.append(f"{kind} preset '{name}' is not compatible with '{self.machine['name']}'; "
                                f"pass {param} to remap")
                     break

@@ -180,7 +180,8 @@ async def model_variants(body: NeutralModelQuery):
     tags=["profiles"],
     summary="Process/filament presets compatible with a machine",
     description=(
-        "Presets whose resolved `compatible_printers` is empty or names this machine. "
+        "Presets whose resolved `compatible_printers` is empty or names this machine (or, for a user machine, its direct "
+        "`inherits` parent, as OrcaSlicer does). "
         "`kind=process|filament` narrows; default both. `compatible_models` is omitted for "
         "universal presets. 404 `{\"error\": \"unknown_machine_ref\"}`, 422 `{\"error\": \"invalid_kind\"}`."
     ),
