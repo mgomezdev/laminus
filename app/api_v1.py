@@ -157,7 +157,7 @@ def install(app: FastAPI, m) -> None:
                          "profiles", "projects.inspect", "projects.subset", "projects.merge",
                          "projects.previews", "pack", "arrange", "health", "slice.prepared",
                          "slice.thumbnail", "profiles.rescan", "profiles.broken", "profiles.upload",
-                         "profiles.merged_config", "profiles.neutral", "cleanup",
+                         "profiles.merged_config", "profiles.neutral", "slicer.versions", "cleanup",
                          "slice.plate_isolation", "pack.manifest", "slice.object_manifest", "pack.next", "pack.mixed", "projects.measure"],
             "limits": {"max_concurrent_jobs": m.MAX_CONCURRENT_JOBS,
                        "job_history_limit": m.JOB_HISTORY_LIMIT,
@@ -216,6 +216,8 @@ def install(app: FastAPI, m) -> None:
         export_3mf: Optional[str] = Form(None),
         geometry_only_retry: Optional[str] = Form(None, description=m.GEOMETRY_ONLY_RETRY_DESC),
         extra_config: Optional[str] = Form(None, description="JSON object merged into project settings"),
+        slicer_version: Optional[str] = Form(None, description="OrcaSlicer release to slice with "
+                                             "(`GET /api/v1/slicer/versions`); omitted = the default install"),
     ):
         geometry_only_retry = m._form_default_false(geometry_only_retry)
         key =request.headers.get("Idempotency-Key")
@@ -232,7 +234,7 @@ def install(app: FastAPI, m) -> None:
             await file.seek(0)
             fp = hashlib.sha256(json.dumps(
                 [digest.hexdigest(), machine_uuid, manufacturer, model, nozzle, process_uuid,
-                 filament_uuids, plate, export_3mf, geometry_only_retry, extra_config],
+                 filament_uuids, plate, export_3mf, geometry_only_retry, extra_config, slicer_version],
                 sort_keys=True).encode()).hexdigest()
             prior = idem.get(key)
             if prior is not None:
@@ -252,7 +254,7 @@ def install(app: FastAPI, m) -> None:
                 background_tasks=background_tasks, file=file, machine_uuid=machine_uuid,
                 manufacturer=manufacturer, model=model, nozzle=nozzle, process_uuid=process_uuid,
                 filament_uuids=filament_uuids, plate=plate, export_3mf=export_3mf,
-                geometry_only_retry=geometry_only_retry, extra_config=extra_config)
+                geometry_only_retry=geometry_only_retry, extra_config=extra_config, slicer_version=slicer_version)
         except BaseException:
             if key is not None:
                 idem.pop(key, None)  # a failed create must stay retryable under the same key

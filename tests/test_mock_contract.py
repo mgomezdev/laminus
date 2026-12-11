@@ -589,3 +589,26 @@ def test_v1_pack_and_arrange_return_zip(client, prepared_3mf):
     r = client.post("/api/v1/arrange", files={"file": ("m.3mf", prepared_3mf, "application/octet-stream")},
                     data={"arrange": "true", "orient": "true"})
     assert r.status_code == 200 and zipfile.is_zipfile(io.BytesIO(r.content))
+
+
+# ---------------------------------------------------------------------------
+# Slicer versions (BIZ-416)
+# ---------------------------------------------------------------------------
+
+def test_slicer_versions_fields(client):
+    body = client.get("/api/v1/slicer/versions").raise_for_status().json()
+    assert {"default", "versions"} <= body.keys()
+    assert body["default"] in body["versions"]
+
+
+def test_slice_start_accepts_default_slicer_version(client):
+    default = client.get("/api/v1/slicer/versions").json()["default"]
+    r = client.post("/api/v1/jobs", files={"file": ("m.stl", _stl(), "application/octet-stream")},
+                    data={**_slice_data(client), "plate": "1", "slicer_version": default})
+    assert r.status_code == 202
+
+
+def test_slice_start_rejects_unknown_slicer_version(client):
+    r = client.post("/api/v1/jobs", files={"file": ("m.stl", _stl(), "application/octet-stream")},
+                    data={**_slice_data(client), "plate": "1", "slicer_version": "0.0.0-not-installed"})
+    assert r.status_code == 422
