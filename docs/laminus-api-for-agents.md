@@ -80,7 +80,8 @@ release, newest first. Extra releases are folders under `ORCA_VERSIONS_DIR` (def
 (form field) to `POST /api/v1/jobs` or `/slice/prepared` to slice with that release;
 omitted, or equal to `default`, uses the default install. A release that isn't installed is
 a 422 and no job is created. All installs share one profile tree (the default install's
-system profiles plus `/config/user`).
+system profiles plus `/config/user`), so an older pinned engine can reject settings keys it
+doesn't know: the job then fails with Orca's own error.
 
 ### Object labels and manifest (feature `slice.object_manifest`)
 
