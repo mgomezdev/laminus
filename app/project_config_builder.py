@@ -13,6 +13,10 @@ _STRIP_KEYS = {
     "inherits", "compatible_printers", "compatible_printers_condition",
     "is_custom_defined", "from", "instantiation",
     "name", "type", "setting_id", "base_id", "description", "renamed_from",
+    # Also read as plain strings. Orca reads keys alphabetically and stops at the first one
+    # sent as a list, so a list "version" (filament presets carry one) silently dropped every
+    # later key - wall_loops, wall_sequence, wipe_*, z_hop - to Orca's defaults.
+    "version", "url",
 }
 
 _BED_TEMPERATURES = {

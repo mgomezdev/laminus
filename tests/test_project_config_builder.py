@@ -171,3 +171,14 @@ def test_bambu_auto_sentinel_replaced_with_orca_default(value, expected):
     notes = replace_bambu_auto_sentinels(cfg)
     assert cfg["raft_first_layer_expansion"] == expected
     assert bool(notes) == (value != expected)
+
+
+def test_filament_version_not_sent_as_list():
+    """A filament's "version" became ["2.4.0.0"] in the per-filament merge; Orca stopped
+    reading at it, dropping every later key (wall_loops stayed at Orca's default 2)."""
+    fil = {**_filament(), "version": "2.4.0.0", "url": "u"}
+    proc = {**_process(), "version": "2.3.0.0", "wall_loops": "5"}
+    cfg = build_project_settings(_machine(), proc, [fil, fil])
+    assert cfg["version"] == "2.3.0.0"
+    assert cfg["wall_loops"] == "5"
+    assert "url" not in cfg
