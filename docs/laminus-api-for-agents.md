@@ -70,6 +70,19 @@ for `raft_first_layer_expansion` and `tree_support_wall_count`, which Orca rejec
 (`-18`), is replaced with Orca's defaults (`2` and `0`), and each rewrite is logged in
 the job log.
 
+### Slicer version pinning (feature `slicer.versions`)
+
+`GET /api/v1/slicer/versions` → `{"default": "2.5.1", "versions": ["2.5.1", "2.2.0"]}`:
+`default` is the install used when a slice names no version; `versions` is every installed
+release, newest first. Extra releases are folders under `ORCA_VERSIONS_DIR` (default
+`/opt/orcaslicer-versions`), each holding an executable `orcaslicer`
+(`/opt/orcaslicer-versions/2.2.0/orcaslicer`); mount them there. Pass `slicer_version`
+(form field) to `POST /api/v1/jobs` or `/slice/prepared` to slice with that release;
+omitted, or equal to `default`, uses the default install. A release that isn't installed is
+a 422 and no job is created. All installs share one profile tree (the default install's
+system profiles plus `/config/user`), so an older pinned engine can reject settings keys it
+doesn't know: the job then fails with Orca's own error.
+
 ### Object labels and manifest (feature `slice.object_manifest`)
 
 Every slice (`POST /api/v1/jobs`, `/slice/prepared`) emits per-object labels, so a

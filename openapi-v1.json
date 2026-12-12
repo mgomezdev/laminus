@@ -792,6 +792,26 @@
         }
       }
     },
+    "/api/v1/slicer/versions": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Installed OrcaSlicer versions",
+        "description": "`default` is the release used when a slice names no `slicer_version`; `versions` lists every installed release, newest first (the default plus each extra install under `ORCA_VERSIONS_DIR`). Pass one of them as `slicer_version` to `POST /api/v1/jobs` or `POST /api/v1/slice/prepared` to slice with it.",
+        "operationId": "v1_slicer_versions",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/health": {
       "get": {
         "tags": [
@@ -1410,6 +1430,18 @@
             ],
             "title": "Extra Config",
             "description": "JSON object merged into project settings"
+          },
+          "slicer_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slicer Version",
+            "description": "OrcaSlicer release to slice with (`GET /api/v1/slicer/versions`); omitted = the default install"
           }
         },
         "type": "object",
@@ -1916,6 +1948,18 @@
             ],
             "title": "Geometry Only Retry",
             "description": "Opt-in fallback, default `false`. When `true` and the first slice fails, retry once with `Metadata/model_settings.config` removed. The retry DISCARDS every per-object and per-part override (walls, infill, supports, brim, modifiers, layer ranges, extruder assignment) and the plate settings, so the result can differ from the project; the job log says so when it happens."
+          },
+          "slicer_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slicer Version",
+            "description": "OrcaSlicer release to slice with (one of `GET /api/v1/slicer/versions`); omitted = the default install. An uninstalled release is a 422."
           }
         },
         "type": "object",

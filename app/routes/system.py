@@ -5,6 +5,7 @@ the other route modules' functions, which main re-exports) is read as `main.<nam
 `app.main.<name>` still takes effect here. Routes register straight on `main.app`. See app/routes/README.md.
 """
 import os
+import re
 import shutil
 import asyncio
 import time
@@ -42,6 +43,57 @@ def _orca_version() -> Optional[str]:
     except OSError:
         pass
     return os.environ.get("ORCA_VERSION") or None
+
+
+def _pinned_installs() -> dict:
+    """{version: binary path} for every extra install under ORCA_VERSIONS_DIR with an executable `orcaslicer`."""
+    found = {}
+    try:
+        names = os.listdir(main.ORCA_VERSIONS_DIR)
+    except OSError:
+        return found
+    for name in names:
+        binary = os.path.join(main.ORCA_VERSIONS_DIR, name, "orcaslicer")
+        if os.path.isfile(binary) and os.access(binary, os.X_OK):
+            found[name] = binary
+    return found
+
+
+def _version_key(v: str):
+    return [int(p) if p.isdigit() else p for p in re.split(r"[.\-]", v)]
+
+
+def _slicer_versions() -> dict:
+    default = main._orca_version()
+    versions = set(_pinned_installs())
+    if default:
+        versions.add(default)
+    return {"default": default, "versions": sorted(versions, key=_version_key, reverse=True)}
+
+
+def _orca_binary_for(version: Optional[str]) -> str:
+    """The binary that slices with `version`: the default install when unset or equal to the default; otherwise the
+    pinned install of that release. Raises ValueError for a version that isn't installed."""
+    if not version or not version.strip() or version.strip() == main._orca_version():
+        return main.ORCA_BINARY
+    binary = _pinned_installs().get(version.strip())
+    if binary is None:
+        raise ValueError(f"slicer_version '{version.strip()}' is not installed; GET /api/v1/slicer/versions lists them.")
+    return binary
+
+
+@main.app.get(
+    "/api/v1/slicer/versions",
+    tags=["health"],
+    summary="Installed OrcaSlicer versions",
+    description=(
+        "`default` is the release used when a slice names no `slicer_version`; `versions` lists every installed "
+        "release, newest first (the default plus each extra install under `ORCA_VERSIONS_DIR`). Pass one of them as "
+        "`slicer_version` to `POST /api/v1/jobs` or `POST /api/v1/slice/prepared` to slice with it."
+    ),
+    operation_id="v1_slicer_versions")
+async def slicer_versions():
+    return _slicer_versions()
 
 
 @main.app.get(
