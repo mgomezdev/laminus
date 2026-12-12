@@ -18,6 +18,8 @@ data/
 /tmp/
 
 # Local agent tooling (personal skill installs, not project config)
-.claude/
+.claude/*
+!.claude/settings.json
+!.claude/pstack-models.md
 .agents/
 skills-lock.json

@@ -107,3 +107,5 @@ Prefer a thin user preset: `"inherits": "<vendor profile name>"` plus only the k
 
 ### Neutral profile API
 `app/neutral_profiles.py` (`ProfileCatalog.neutral`) answers model/nozzle-variant lookups (`/api/v1/profiles/machines/suggest`, `/models/variants`, `/machines/{ref}/presets|supports`) purely from the catalog — no engine. Refs are `<kind>:<slug(name)>`; `catalog_version` hashes preset identity+compat data. `main._neutral_catalog()` falls back to the on-disk cache (any key) with `stale: true` when no live catalog exists. Catalog entry shape changes must bump `_CACHE_SCHEMA` in `profile_catalog.py`. Contract in `docs/laminus-api-for-agents.md` §2b.
+
+@.claude/pstack-models.md
