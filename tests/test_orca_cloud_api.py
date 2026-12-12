@@ -359,14 +359,14 @@ def client(cloud, monkeypatch):
 
 
 def test_api_pairing_flow(client, cloud):
-    st = client.get("/api/orca-cloud/status").json()
+    st = client.get("/api/v1/orca-cloud/status").json()
     assert st["mode"] == "api" and not st["connected"]
-    assert client.post("/api/orca-cloud/sync").status_code == 400
-    body = client.post("/api/orca-cloud/login/start").json()
+    assert client.post("/api/v1/orca-cloud/sync").status_code == 400
+    body = client.post("/api/v1/orca-cloud/login/start").json()
     assert body["pairing"]["user_code"] == "ABCD-1234" and "viewer_url" not in body
     # the device code is a secret: never sent to the browser
     assert "dc" not in json.dumps(body["pairing"]).replace("ABCD", "")
-    assert client.post("/api/orca-cloud/login/stop").json()["pairing"] is None
+    assert client.post("/api/v1/orca-cloud/login/stop").json()["pairing"] is None
     r = client.get("/orca-cloud/login", follow_redirects=False)
     assert r.status_code in (302, 307) and r.headers["location"] == "/#orca-cloud"
 
@@ -375,5 +375,5 @@ def test_api_pairing_start_error_is_502(client, cloud):
     def down(*_a):
         raise OSError("no route")
     cloud["p"].transport = down
-    r = client.post("/api/orca-cloud/login/start")
-    assert r.status_code == 502 and "cannot reach" in r.json()["detail"]
+    r = client.post("/api/v1/orca-cloud/login/start")
+    assert r.status_code == 502 and "cannot reach" in r.json()["error"]["message"]

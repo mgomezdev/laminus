@@ -59,6 +59,35 @@ def test_resolve_missing_parent_raises(tmp_path):
     with pytest.raises(ValueError, match="Ghost"):
         resolve_inheritance(str(child), _build_name_index([str(tmp_path)]))
 
+def test_parent_resolves_within_own_vendor_first(tmp_path):
+    """BIZ-350: base names like `fdm_machine_common` ship in dozens of vendor folders. A
+    first-found-wins lookup handed Bambu P1S Wanhao's base (klipper, wrong G92 E0)."""
+    write_json(f"{tmp_path}/Anker/machine/fdm_machine_common.json",
+               {"name": "fdm_machine_common", "gcode_flavor": "klipper"})
+    write_json(f"{tmp_path}/BBL/machine/fdm_machine_common.json",
+               {"name": "fdm_machine_common", "gcode_flavor": "marlin"})
+    write_json(f"{tmp_path}/BBL/machine/P1S.json", {"name": "P1S", "inherits": "fdm_machine_common"})
+    result = resolve_inheritance(f"{tmp_path}/BBL/machine/P1S.json", _build_name_index([str(tmp_path)]))
+    assert result["gcode_flavor"] == "marlin"
+
+
+def test_parent_outside_vendor_prefers_orca_filament_library(tmp_path):
+    write_json(f"{tmp_path}/Anker/filament/fdm_filament_tpu.json", {"name": "fdm_filament_tpu", "src": "anker"})
+    write_json(f"{tmp_path}/OrcaFilamentLibrary/filament/base/fdm_filament_tpu.json",
+               {"name": "fdm_filament_tpu", "src": "library"})
+    write_json(f"{tmp_path}/TwoTrees/filament/TPU.json", {"name": "TPU", "inherits": "fdm_filament_tpu"})
+    result = resolve_inheritance(f"{tmp_path}/TwoTrees/filament/TPU.json", _build_name_index([str(tmp_path)]))
+    assert result["src"] == "library"
+
+
+def test_user_profile_inheriting_its_own_name_still_reaches_system(tmp_path):
+    system, user = tmp_path / "system", tmp_path / "user"
+    write_json(f"{system}/Elegoo/machine/Carbon.json", {"name": "Carbon", "gcode_flavor": "klipper"})
+    write_json(f"{user}/default/machine/Carbon.json", {"name": "Carbon", "inherits": "Carbon", "x": 1})
+    result = resolve_inheritance(f"{user}/default/machine/Carbon.json", _build_name_index([str(system), str(user)]))
+    assert result == {"name": "Carbon", "gcode_flavor": "klipper", "x": 1}
+
+
 from app.profile_catalog import make_profile_uuid, make_machine_uuid, parse_machine_name
 
 def test_make_profile_uuid_is_stable():
@@ -92,6 +121,38 @@ def test_parse_machine_name_no_match_returns_none():
 
 
 from app.profile_catalog import ProfileCatalog
+
+
+def test_catalog_lists_user_machine_override_once(tmp_path):
+    name = "Elegoo Centauri Carbon 0.4 nozzle"
+    system, user = tmp_path / "system", tmp_path / "user"
+    write_json(f"{system}/Elegoo/machine/{name}.json", {"name": name, "printable_height": 256})
+    write_json(f"{user}/default/machine/{name}.json", {"name": name, "printable_height": 250})
+    catalog = ProfileCatalog(str(system), str(user))
+    catalog.build()
+
+    machines = catalog.as_dict()["machine"]
+    assert catalog.counts["machine"] == 1
+    assert machines[0]["source"] == "user"
+    assert catalog.get_by_uuid(machines[0]["uuid"])["bed_size_z"] == 250
+
+
+def test_vendor_renamed_uuid_resolves_current_preset_after_cache_reload(tmp_path):
+    root = tmp_path / "system"
+    write_json(f"{root}/Vendor/filament/New PLA.json",
+               {"name": "New PLA", "renamed_from": "Old PLA; Earlier PLA", "nozzle_temperature": [220]})
+    write_json(f"{root}/Vendor/filament/Derived PLA.json",
+               {"name": "Derived PLA", "inherits": "New PLA", "nozzle_temperature": [230]})
+    catalog = ProfileCatalog(str(root), str(tmp_path / "user"))
+    catalog.build()
+    cache = str(tmp_path / "cache.json")
+    catalog.save_to_cache(cache, "key")
+    reloaded = ProfileCatalog.load_from_cache(cache, "key", str(root), str(tmp_path / "user"))
+    for current in (catalog, reloaded):
+        old = make_profile_uuid("system", "Vendor/filament/Old PLA.json")
+        assert current.get_by_uuid(old)["name"] == "New PLA"
+        assert current.resolved(old)["nozzle_temperature"] == [220]
+        assert current.counts["filament"] == 2
 
 def test_catalog_build_counts(profile_tree):
     cat = ProfileCatalog(system_dir=profile_tree["system_dir"], user_dir=profile_tree["user_dir"])
@@ -135,6 +196,18 @@ def test_get_machine_by_tuple(profile_tree):
     cat.build()
     m = cat.get_machine("Bambu Lab", "P1S", "0.4")
     assert m is not None and m["bed_size_x"] == 256
+
+def test_machine_entry_carries_printable_height(profile_tree):
+    from tests.conftest import write_json
+    write_json(f"{profile_tree['user_dir']}/default/machine/Tall.json",
+               {"name": "Tall", "printable_area": ["0x0", "300x0", "300x300", "0x300"],
+                "printable_height": "400", "extruder_count": 1})
+    cat = ProfileCatalog(system_dir=profile_tree["system_dir"], user_dir=profile_tree["user_dir"])
+    cat.build()
+    by_name = {m["name"]: m for m in cat.as_dict()["machine"]}
+    assert (by_name["Tall"]["bed_size_x"], by_name["Tall"]["bed_size_z"]) == (300, 400.0)
+    assert by_name["My Custom Printer"]["bed_size_z"] is None     # not declared
+
 
 def test_filter_by_machine_tuple(profile_tree):
     cat = ProfileCatalog(system_dir=profile_tree["system_dir"], user_dir=profile_tree["user_dir"])
@@ -348,3 +421,56 @@ def test_broken_reports_reason_and_survives_cache(profile_tree, tmp_path):
         cache_path, "key1", profile_tree["system_dir"], profile_tree["user_dir"],
     )
     assert loaded.broken == cat.broken
+
+
+def test_filter_by_machine_tuple_includes_presets_naming_a_user_machines_parent(profile_tree):
+    """A user machine built on a system machine also gets the presets that name that parent (Orca's parent-printer rule)."""
+    write_json(f"{profile_tree['user_dir']}/default/machine/Bambu Lab P1S Custom 0.4 nozzle.json",
+               {"name": "Bambu Lab P1S Custom 0.4 nozzle", "inherits": "Bambu Lab P1S 0.4 nozzle"})
+    cat = ProfileCatalog(system_dir=profile_tree["system_dir"], user_dir=profile_tree["user_dir"])
+    cat.build()
+    data = cat.as_dict(manufacturer="Bambu Lab", model="P1S Custom", nozzle="0.4")
+    assert "0.20mm Standard @BBL X1E" in {p["name"] for p in data["process"]}
+    assert "Bambu PLA Basic @BBL X1E 0.4 nozzle" in {f["name"] for f in data["filament"]}
+
+
+def test_retarget_compat_warnings_follow_the_parent_rule(profile_tree, tmp_path, monkeypatch):
+    """An embedded process naming the target user machine's parent is compatible (no warning); one naming another printer warns."""
+    import json
+    import zipfile
+    import app.main as main_mod
+    from app.routes.projects import _Retarget
+    write_json(f"{profile_tree['user_dir']}/default/machine/My Printer.json",
+               {"name": "My Printer", "inherits": "Bambu Lab P1S 0.4 nozzle"})
+    write_json(f"{profile_tree['user_dir']}/default/process/Other Only.json",
+               {"name": "Other Only", "compatible_printers": ["Someone Else"]})
+    cat = ProfileCatalog(system_dir=profile_tree["system_dir"], user_dir=profile_tree["user_dir"])
+    cat.build()
+    monkeypatch.setattr(main_mod, "catalog", cat)
+    mine = next(m for m in cat.as_dict()["machine"] if m["name"] == "My Printer")
+
+    def warnings(process_name):
+        path = tmp_path / f"{process_name}.3mf"
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("Metadata/project_settings.config", json.dumps({"print_settings_id": process_name}))
+        return _Retarget(machine=mine).compat_warnings(str(path))
+    assert warnings("0.20mm Standard @BBL X1E") == []
+    assert len(warnings("Other Only")) == 1
+
+
+def test_known_profile_picks_a_process_naming_a_user_machines_parent(monkeypatch):
+    """The test-only known-profile lookup uses the same parent rule as everything else."""
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    import app.main as main_mod
+    data = {
+        "machine": [{"uuid": "m1", "name": "Sys", "source": "system"},
+                    {"uuid": "m2", "name": "Mine", "source": "user", "inherits": "Sys"}],
+        "process": [{"uuid": "p0", "name": "Other", "compatible_printers": ["Someone"]},
+                    {"uuid": "p1", "name": "For Sys", "compatible_printers": ["Sys"]}],
+        "filament": [{"uuid": "f0", "name": "F Other", "compatible_printers": ["Someone"]},
+                     {"uuid": "f1", "name": "F Sys", "compatible_printers": ["Sys"]}],
+    }
+    monkeypatch.setattr(main_mod, "catalog", SimpleNamespace(is_built=True, as_dict=lambda: data))
+    body = TestClient(main_mod.app).get("/api/v1/test/known-profile", params={"machine_name": "Mine"}).json()
+    assert (body["process_uuid"], body["filament_uuid"]) == ("p1", "f1")

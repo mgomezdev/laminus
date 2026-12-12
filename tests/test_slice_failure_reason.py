@@ -34,8 +34,9 @@ class _FailingOrca:
 async def test_failed_slice_reports_orca_reason(tmp_path, monkeypatch):
     out = tmp_path / "out"
     out.mkdir()
-    src = tmp_path / "in.gcode3mf"  # not .3mf: skips the app-version strip step
-    src.write_text("x")
+    src = tmp_path / "in.3mf"
+    from tests.test_empty_plate_output import _project
+    _project(src, [[(1, 50, 50)]])
 
     async def fake_exec(*argv, **kw):
         return _FailingOrca(str(out))

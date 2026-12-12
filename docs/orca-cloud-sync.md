@@ -29,7 +29,7 @@ integrations.
   consent, so the Orca Cloud approval screen and connected-apps list may name Bambuddy.
   TODO: when the Orca team issues an ID for laminus, change `DEFAULT_CLIENT_ID` in
   `app/orca_cloud_api.py` (or set `ORCA_CLOUD_CLIENT_ID`). Every install then pairs again.
-- **Pair.** `POST /api/orca-cloud/login/start` asks `POST /oauth/device/code` (scope
+- **Pair.** `POST /api/v1/orca-cloud/login/start` asks `POST /oauth/device/code` (scope
   `sync:read`, read-only) for a code. The card shows the code and a link to Orca Cloud; the
   owner approves it there. laminus polls `POST /oauth/token` until it gets a token pair
   (codes live 10 min), looks up the account id (`GET /api/v1/external-apps/me`) and runs
@@ -67,7 +67,7 @@ laminus running and a real browser on the card:
 | Check | Result |
 |---|---|
 | Pair: code shown, approve in the "cloud" tab, card turns connected | yes, first sync ran on its own |
-| Presets in `GET /api/profiles` | yes (3) |
+| Presets in `GET /api/v1/profiles` | yes (3) |
 | Cloud edit / delete / rename / `../../evil/PLA` | 205 °C written / file removed / old name gone / `filament/PLA.json` |
 | Revoke on the cloud side, then sync | fails with "pair again", presets kept |
 | Pair again | yes, sync ok |
@@ -104,7 +104,7 @@ diffs against vendor bases, so they pick up vendor updates like any thin user pr
 Their `rel_path` is `orca-cloud/<account>/<type>/<name>.json`. UUIDs stay stable across
 syncs. A preset renamed in the cloud gets a new UUID.
 
-**Sign-in (once).** `POST /api/orca-cloud/login/start` starts Orca on a private display.
+**Sign-in (once).** `POST /api/v1/orca-cloud/login/start` starts Orca on a private display.
 x11vnc shares that display, and laminus relays it to the browser over one websocket
 (`/orca-cloud/vnc-ws`) to the noVNC page at `/orca-cloud/login`, so no extra port is
 needed. The user clicks **Login / Register** in Orca's own window and signs in as on the
@@ -115,7 +115,7 @@ again over a stale session works too). A session that is never completed times o
 returns in `viewer_url`, and the websocket refuses a browser Origin that is not this host.
 The `/config/orca-cloud` layout is created by the first sign-in, not at boot.
 
-**Sync.** `POST /api/orca-cloud/sync` starts Orca headless. laminus waits for the log
+**Sync.** `POST /api/v1/orca-cloud/sync` starts Orca headless. laminus waits for the log
 line Orca writes when its startup pull is done (`get_setting_list2 ret = N`), then waits
 for `reload_settings restore printer`, which Orca logs on its main thread after it has
 saved the files. Before stopping Orca, laminus waits (up to 15 s) for Orca to rewrite its
@@ -131,7 +131,7 @@ with "Orca Cloud refused the stored session; sign in again" and `needs_signin` t
 presets stay, and the UI button reads **Sign in again**. In the sign-in window Orca first
 shows "Login information expired": click OK, then Login / Register.
 
-**Sign out.** `POST /api/orca-cloud/signout` deletes Orca's token files and the
+**Sign out.** `POST /api/v1/orca-cloud/signout` deletes Orca's token files and the
 `orca-cloud/<account>/` folders. It deletes nothing else, and it never follows a symlink
 out of the synced dir.
 
@@ -156,7 +156,7 @@ Verified against a real OrcaSlicer 2.4.2 AppImage, headless, pointed at
 | Revoked session (server restarted without `--adopt`) | sync fails in 0.5 s, `needs_signin`, presets kept |
 | Sign in again over the revoked session, then sync | yes, 0 rejections after sign-in |
 | Orca pushes anything back during a sync run | no push requests seen |
-| Synced presets appear in `GET /api/profiles` | yes |
+| Synced presets appear in `GET /api/v1/profiles` | yes |
 
 `tests/test_orca_cloud.py` pins the laminus side with a fake `orcaslicer` script. That
 includes a regression test for stopping Orca before its main-thread save, which happened
@@ -170,7 +170,7 @@ ORCA_CLOUD_MODE=gui ORCA_CLOUD_API_URL=http://127.0.0.1:8765 ORCA_CLOUD_AUTH_URL
 ORCA_CLOUD_WEB_URL=http://127.0.0.1:8765 ORCA_CLOUD_SYNC_INTERVAL_MINUTES=0 \
   uvicorn app.main:app --port 5000
 # open /orca-cloud/login, click Login / Register: it signs in by itself
-# restart the fake server with `v2`, then POST /api/orca-cloud/sync and check
+# restart the fake server with `v2`, then POST /api/v1/orca-cloud/sync and check
 # "My PLA (cloud)" is 205 °C and "0.16mm Fine (cloud)" is gone
 ```
 

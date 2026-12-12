@@ -282,17 +282,17 @@ def client(env, monkeypatch, tmp_path):
 
 
 def test_api_status_and_guards(client, env):
-    st = client.get("/api/orca-cloud/status").json()
+    st = client.get("/api/v1/orca-cloud/status").json()
     assert st["connected"] is False and st["novnc_available"] is False
-    r = client.post("/api/orca-cloud/sync")
+    r = client.post("/api/v1/orca-cloud/sync")
     assert r.status_code == 400
-    r = client.post("/api/orca-cloud/login/start")
+    r = client.post("/api/v1/orca-cloud/login/start")
     assert r.status_code == 501
 
 
 def test_api_sync_runs_orca(client, env):
     _sign_in(env["datadir"])
-    body = client.post("/api/orca-cloud/sync").json()
+    body = client.post("/api/v1/orca-cloud/sync").json()
     assert body["ok"] and body["status"]["profile_counts"]["filament"] == 1
 
 
