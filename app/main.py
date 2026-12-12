@@ -76,6 +76,32 @@ SLICE_TIMEOUT = int(os.environ.get("SLICE_TIMEOUT_SECONDS", "600"))
 ARRANGE_TIMEOUT = int(os.environ.get("ARRANGE_TIMEOUT_SECONDS", "120"))
 JOB_LOG_MAX_LINES = int(os.environ.get("JOB_LOG_MAX_LINES", "2000"))
 
+# Orca Cloud preset sync (app/routes/orca_cloud.py). Two modes, both writing
+# USER_CONFIG_DIR/orca-cloud/<account>/, which the catalog then lists like any user preset:
+#   api (default): pair once with a code, then pull through Orca Cloud's external-app API
+#                  (app/orca_cloud_api.py). No OrcaSlicer process runs.
+#   gui:           run the installed OrcaSlicer GUI headless and let it sync
+#                  (app/orca_cloud.py). Fallback if the external API goes away.
+ORCA_CLOUD_MODE = os.environ.get("ORCA_CLOUD_MODE", "api").strip().lower()
+if ORCA_CLOUD_MODE not in ("api", "gui"):
+    logging.getLogger("laminus").warning("ORCA_CLOUD_MODE=%r is not api or gui; using api", ORCA_CLOUD_MODE)
+    ORCA_CLOUD_MODE = "api"
+ORCA_CLOUD_ENABLED = os.environ.get("ORCA_CLOUD_ENABLED", "1") not in ("0", "false", "no")
+ORCA_CLOUD_DATADIR = os.environ.get("ORCA_CLOUD_DATADIR", os.path.join(CONFIG_DIR, "orca-cloud"))
+
+
+def _env_minutes(name: str, default: int) -> int:
+    raw = os.environ.get(name, str(default))
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        logging.getLogger("laminus").warning("%s=%r is not a whole number of minutes; using %d", name, raw, default)
+        return default
+
+
+ORCA_CLOUD_SYNC_INTERVAL = _env_minutes("ORCA_CLOUD_SYNC_INTERVAL_MINUTES", 30) * 60
+NOVNC_DIR = os.environ.get("NOVNC_DIR", "/usr/share/novnc")
+
 # The dashboard page (app/routes/system.py serves it). Resolved here because it sits next to this file.
 TEMPLATES_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates")
 
@@ -130,14 +156,23 @@ async def lifespan(app: FastAPI):
     _catalog_building = True
     _catalog_task = asyncio.create_task(_build_catalog())
     sweep_task = asyncio.create_task(_evict_stale_jobs())
+    cloud_task = None
+    # No Orca Cloud layout at boot: /config/orca-cloud is created by the first pairing, so an
+    # install that never uses the feature gets nothing new on its durable volume.
+    if ORCA_CLOUD_ENABLED and ORCA_CLOUD_SYNC_INTERVAL > 0:
+        cloud_task = asyncio.create_task(orca_cloud.run_periodic(ORCA_CLOUD_SYNC_INTERVAL))
     try:
         yield
     finally:
-        sweep_task.cancel()
-        try:
-            await sweep_task
-        except asyncio.CancelledError:
-            pass
+        for task in (sweep_task, cloud_task):
+            if task is None:
+                continue
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        await orca_cloud.stop_login()
 
 
 def _trigger_catalog_rebuild(force: bool = False) -> None:
@@ -626,6 +661,7 @@ from app.routes.slicing import (  # noqa: E402,F401,I001
     _strip_model_settings,  # noqa: F401
     _sliced_plate_gcode_error,  # noqa: F401
     run_orcaslicer_task,  # noqa: F401
+    _orca_result_error,  # noqa: F401
     start_slice,  # noqa: F401
     slice_prepared,  # noqa: F401
     slice_thumbnail,  # noqa: F401
@@ -663,6 +699,10 @@ from app.routes.system import (  # noqa: E402,F401,I001
     _scan_stale_temp,  # noqa: F401
     cleanup_temp,  # noqa: F401
     test_known_profile,  # noqa: F401
+)
+
+from app.routes.orca_cloud import (  # noqa: E402,F401,I001
+    orca_cloud,  # noqa: F401
 )
 
 from app import api_v1 as _api_v1  # noqa: E402  (installs /api/v1 once every legacy route exists)

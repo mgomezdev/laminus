@@ -10,6 +10,7 @@ Route handlers, one module per area. `app/main.py` keeps the FastAPI `app`, conf
 | `projects.py` | `/arrange`, `/projects/inspect`, `/projects/previews`, `/projects/subset`, `/projects/merge`, `/projects/measure` | `_orca_arrange`, `_embed_manifest`, retarget helpers |
 | `packing.py` | `/pack`, `/pack/next`, `/pack/mixed` | pack item parsing, mixed-selection project building |
 | `system.py` | `/` (dashboard), `/health`, `/cleanup`, `/test/known-profile` | stale temp scan |
+| `orca_cloud.py` | `/api/v1/orca-cloud/*` (status, sync, login start/stop, signout), `/orca-cloud/login`, noVNC static + websocket (gui mode) | the `orca_cloud` sync object (`main.orca_cloud`) |
 
 `/api/v1/jobs*` and `/api/v1/profiles` (list / get) are in `app/api_v1.py`.
 

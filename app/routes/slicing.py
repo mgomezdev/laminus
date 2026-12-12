@@ -299,11 +299,26 @@ async def run_orcaslicer_task(
             job_logger.log("ERROR: No output file found.")
             job_logger.log("__FAILED__: Missing output file")
     else:
+        reason = _orca_result_error(output_dir)
         job["status"] = "failed"
-        job["error"] = "OrcaSlicer slice process failed. See logs."
+        job["error"] = f"OrcaSlicer: {reason}" if reason else "OrcaSlicer slice process failed. See logs."
         main._save_jobs()
         main._history_upsert(job_id, status="failed", error=job["error"], updated_at=time.time())
-        job_logger.log("__FAILED__: OrcaSlicer returned non-zero")
+        if reason:
+            job_logger.log(f"ERROR: {reason}")
+        job_logger.log("__FAILED__: OrcaSlicer returned non-zero" + (f": {reason}" if reason else ""))
+
+
+
+def _orca_result_error(output_dir: str) -> Optional[str]:
+    """OrcaSlicer's CLI explains a refused slice (e.g. "Plate 1: Cool Plate does not support
+    filament 1") only in <outputdir>/result.json, not on stdout."""
+    try:
+        with open(os.path.join(output_dir, "result.json"), encoding="utf-8") as f:
+            msg = json.load(f).get("error_string")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return msg.strip()[:500] if isinstance(msg, str) and msg.strip() else None
 
 
 async def start_slice(
