@@ -89,8 +89,10 @@ async def run_orcaslicer_task(
     export_3mf: Optional[str] = None,
     geometry_only_retry: bool = False,
     target_settings: Optional[dict] = None,
+    binary: Optional[str] = None,
 ):
-    """*target_settings*: the resolved machine/process/filament project config, embedded only
+    """*binary*: the OrcaSlicer executable to run (a pinned `slicer_version`'s install); None = the default install.
+    *target_settings*: the resolved machine/process/filament project config, embedded only
     after the plate is extracted from the source project (BIZ-355). None (``/slice/prepared``)
     slices the input's own embedded settings."""
     job = main.jobs.get(job_id)
@@ -118,7 +120,7 @@ async def run_orcaslicer_task(
     async def _attempt(slice_input: str, label: str) -> bool:
         cmd = [
             "xvfb-run", "-a", "--server-args=-screen 0 1024x768x24",
-            main.ORCA_BINARY, "--slice", str(slice_plate),
+            binary or main.ORCA_BINARY, "--slice", str(slice_plate),
             "--outputdir", output_dir, "--arrange", arrange,
         ]
         if export_3mf:
@@ -321,6 +323,18 @@ def _orca_result_error(output_dir: str) -> Optional[str]:
     return msg.strip()[:500] if isinstance(msg, str) and msg.strip() else None
 
 
+SLICER_VERSION_DESC = ("OrcaSlicer release to slice with (one of `GET /api/v1/slicer/versions`); "
+                       "omitted = the default install. An uninstalled release is a 422.")
+
+
+def _binary_or_422(slicer_version: Optional[str]) -> Optional[str]:
+    try:
+        binary = main._orca_binary_for(slicer_version)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return None if binary == main.ORCA_BINARY else binary
+
+
 async def start_slice(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
@@ -334,8 +348,10 @@ async def start_slice(
     export_3mf: Optional[str] = Form(None),
     geometry_only_retry: Optional[str] = Form(None, description=main.GEOMETRY_ONLY_RETRY_DESC),
     extra_config: Optional[str] = Form(None, description='JSON object merged into project settings after resolution'),
+    slicer_version: Optional[str] = Form(None, description=SLICER_VERSION_DESC),
 ):
     geometry_only_retry = main._form_default_false(geometry_only_retry)
+    binary = _binary_or_422(slicer_version)
     if main.catalog is None:
         raise HTTPException(status_code=503, detail="Profile catalog not yet ready.")
 
@@ -482,7 +498,7 @@ async def start_slice(
         main.run_orcaslicer_task,
         job_id=job_id, input_file_path=prepared_3mf, output_dir=output_dir,
         plate_id=plate, export_3mf=export_3mf, geometry_only_retry=geometry_only_retry,
-        target_settings=target_settings,
+        target_settings=target_settings, binary=binary,
     )
     return {"job_id": job_id, "status": "pending", "message": "Slicing job started."}
 
@@ -528,8 +544,10 @@ async def slice_prepared(
     plate: int = Form(...),
     export_3mf: Optional[str] = Form(None),
     geometry_only_retry: Optional[str] = Form(None, description=main.GEOMETRY_ONLY_RETRY_DESC),
+    slicer_version: Optional[str] = Form(None, description=SLICER_VERSION_DESC),
 ):
     geometry_only_retry = main._form_default_false(geometry_only_retry)
+    binary = _binary_or_422(slicer_version)
     if plate < 1:
         raise HTTPException(status_code=422, detail="plate must be >= 1.")
 
@@ -583,7 +601,7 @@ async def slice_prepared(
     background_tasks.add_task(
         main.run_orcaslicer_task,
         job_id=job_id, input_file_path=input_path, output_dir=output_dir,
-        plate_id=plate, export_3mf=export_3mf, geometry_only_retry=geometry_only_retry,
+        plate_id=plate, export_3mf=export_3mf, geometry_only_retry=geometry_only_retry, binary=binary,
     )
     return {"job_id": job_id, "status": "pending", "message": "Slice job started."}
 
