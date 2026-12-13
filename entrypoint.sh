@@ -78,4 +78,15 @@ mkdir -p "$ORCA_DATADIR" "$config_dir/user" "$config_dir/plugins"
 ln -sfn "$config_dir/user" "$ORCA_DATADIR/user"
 ln -sfn "$config_dir/plugins" "$ORCA_DATADIR/plugins"
 
+# Orca Cloud sync (app/orca_cloud.py). OrcaSlicer encrypts its stored session with a key
+# derived from /etc/machine-id, so a recreated container would silently sign it out.
+# Keep one machine-id on the durable volume and install it at every start.
+mkdir -p /config/orca-cloud
+if [ ! -s /config/orca-cloud/machine-id ]; then
+    if [ -s /etc/machine-id ]; then cp /etc/machine-id /config/orca-cloud/machine-id
+    else cat /proc/sys/kernel/random/uuid | tr -d '-' > /config/orca-cloud/machine-id; fi
+fi
+cp /config/orca-cloud/machine-id /etc/machine-id 2>/dev/null || \
+    echo "[laminus] warning: cannot write /etc/machine-id; Orca Cloud sign-in will not survive a container recreate"
+
 exec "$@"

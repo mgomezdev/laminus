@@ -70,6 +70,19 @@ for `raft_first_layer_expansion` and `tree_support_wall_count`, which Orca rejec
 (`-18`), is replaced with Orca's defaults (`2` and `0`), and each rewrite is logged in
 the job log.
 
+### Slicer version pinning (feature `slicer.versions`)
+
+`GET /api/v1/slicer/versions` → `{"default": "2.5.1", "versions": ["2.5.1", "2.2.0"]}`:
+`default` is the install used when a slice names no version; `versions` is every installed
+release, newest first. Extra releases are folders under `ORCA_VERSIONS_DIR` (default
+`/opt/orcaslicer-versions`), each holding an executable `orcaslicer`
+(`/opt/orcaslicer-versions/2.2.0/orcaslicer`); mount them there. Pass `slicer_version`
+(form field) to `POST /api/v1/jobs` or `/slice/prepared` to slice with that release;
+omitted, or equal to `default`, uses the default install. A release that isn't installed is
+a 422 and no job is created. All installs share one profile tree (the default install's
+system profiles plus `/config/user`), so an older pinned engine can reject settings keys it
+doesn't know: the job then fails with Orca's own error.
+
 ### Object labels and manifest (feature `slice.object_manifest`)
 
 Every slice (`POST /api/v1/jobs`, `/slice/prepared`) emits per-object labels, so a
@@ -271,6 +284,28 @@ the whole file.
 Machine catalog entries (`GET /api/v1/profiles?type=machine`, `/profiles/{uuid}`) carry
 `bed_size_z`: the machine's `printable_height` in mm (`null` when the preset does not
 declare one), alongside `bed_size_x` / `bed_size_y`.
+
+## Orca Cloud presets (feature `orca_cloud`)
+
+Presets the user saved in desktop OrcaSlicer, signed in to Orca Cloud, are synced by laminus
+itself and show up as ordinary user profiles (`source: "user"`, `rel_path` starting
+`orca-cloud/<account>/`). Clients use them like any other profile UUID and need nothing else;
+the sync flow is internal to laminus. Design and limits: `docs/orca-cloud-sync.md`.
+
+Binding is done by a person in the laminus web UI (Orca Cloud card: **Pair with Orca Cloud**,
+approve the code in Orca Cloud). The endpoints the UI uses, for diagnostics:
+
+| Call | Does |
+|---|---|
+| `GET /api/v1/orca-cloud/status` | `mode` (`api`/`gui`), `state` (`idle`/`syncing`/`pairing`/`login`), `connected`, `needs_signin`, `accounts`, `profile_counts`, `last_sync`, `pairing` (`user_code`, `verification_uri_complete`, `expires_at`), `pairing_error` |
+| `POST /api/v1/orca-cloud/sync` | Pull now. `api`: about 1 s. `gui`: 5-60 s. 400 when not paired/signed in, 409 when busy |
+| `POST /api/v1/orca-cloud/login/start` | `api`: starts pairing, returns `pairing`. `gui`: opens Orca's sign-in window at `viewer_url` |
+| `POST /api/v1/orca-cloud/login/stop` | Cancels the pairing / closes the window |
+| `POST /api/v1/orca-cloud/signout` | Forgets the pairing/session and removes the synced presets |
+
+All return 404 when `ORCA_CLOUD_ENABLED=0`. An agent cannot approve a pairing on the user's
+behalf: if `connected` is false, tell the user to open laminus and click **Pair with Orca Cloud**
+(or **Pair again** when `needs_signin` is true).
 
 ## Errors and readiness
 

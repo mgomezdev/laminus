@@ -74,6 +74,15 @@ FROM base AS laminus
 COPY requirements.txt /requirements.txt
 RUN pip3 install --no-cache-dir --break-system-packages -r /requirements.txt
 
+# Orca Cloud gui-mode sign-in: OrcaSlicer's own window shared to the browser (x11vnc + noVNC),
+# and a UTF-8 locale so Orca does not stop on its "switching language failed" dialog.
+# Installed after pip: novnc pulls Debian Python packages (typing_extensions) that pip cannot
+# replace, so installing them first fails the requirements step.
+RUN apt-get update && apt-get install -y --no-install-recommends locales x11vnc novnc \
+    && localedef -i en_US -f UTF-8 en_US.UTF-8 \
+    && rm -rf /var/lib/apt/lists/*
+ENV LANG=en_US.UTF-8
+
 # Set up working directory for the application
 WORKDIR /workspace
 COPY app /workspace/app
