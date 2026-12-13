@@ -72,6 +72,9 @@ SYSTEM_PROFILES_DIR = os.environ.get("SYSTEM_PROFILES_DIR", "/opt/orcaslicer/res
 # entrypoint.sh writes the extracted AppImage's version to <install dir>/.version
 ORCA_BINARY = os.environ.get("ORCA_BINARY", "orcaslicer")
 ORCA_VERSION_FILE = os.environ.get("ORCA_VERSION_FILE", "/opt/orcaslicer/.version")
+# Extra OrcaSlicer installs a slice can be pinned to (`slicer_version`): one folder per release holding an executable
+# `orcaslicer`, e.g. /opt/orcaslicer-versions/2.2.0/orcaslicer. The default install (ORCA_BINARY) is always listed.
+ORCA_VERSIONS_DIR = os.environ.get("ORCA_VERSIONS_DIR", "/opt/orcaslicer-versions")
 SLICE_TIMEOUT = int(os.environ.get("SLICE_TIMEOUT_SECONDS", "600"))
 ARRANGE_TIMEOUT = int(os.environ.get("ARRANGE_TIMEOUT_SECONDS", "120"))
 JOB_LOG_MAX_LINES = int(os.environ.get("JOB_LOG_MAX_LINES", "2000"))
@@ -658,6 +661,10 @@ from app.routes.packing import (  # noqa: E402,F401,I001
 from app.routes.system import (  # noqa: E402,F401,I001
     get_dashboard,  # noqa: F401
     _orca_version,  # noqa: F401
+    _pinned_installs,  # noqa: F401
+    _slicer_versions,  # noqa: F401
+    _orca_binary_for,  # noqa: F401
+    slicer_versions,  # noqa: F401
     health_check,  # noqa: F401
     _dir_size,  # noqa: F401
     _scan_stale_temp,  # noqa: F401

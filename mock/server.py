@@ -153,6 +153,21 @@ def _check_export_3mf(export_3mf: Optional[str]) -> None:
         raise HTTPException(422, "export_3mf must end with .3mf")
 
 
+MOCK_SLICER_VERSIONS = {"default": "2.5.3", "versions": ["2.5.3", "2.3.0"]}
+
+
+def _check_slicer_version(slicer_version: Optional[str]) -> None:
+    """Mirror the real app: an omitted version (or the default) slices with the default install; any release that isn't
+    installed is a 422 before a job is created."""
+    if slicer_version and slicer_version.strip() and slicer_version.strip() not in MOCK_SLICER_VERSIONS["versions"]:
+        raise HTTPException(422, f"slicer_version '{slicer_version.strip()}' is not installed")
+
+
+@app.get("/api/v1/slicer/versions")
+async def slicer_versions():
+    return MOCK_SLICER_VERSIONS
+
+
 @app.get("/api/v1/health")
 async def health():
     return {
@@ -285,7 +300,9 @@ async def slice_prepared(
     plate: int = Form(...),
     export_3mf: Optional[str] = Form(None),
     geometry_only_retry: bool = Form(False),
+    slicer_version: Optional[str] = Form(None),
 ):
+    _check_slicer_version(slicer_version)
     if plate < 1:
         raise HTTPException(422, "plate must be >= 1.")
     _check_export_3mf(export_3mf)
@@ -433,7 +450,7 @@ async def v1_capabilities():
         "ready": {"catalog": True},
         "features": ["jobs", "jobs.idempotency", "pagination.cursor", "profiles", "pack", "arrange", "health",
                      "slice.prepared", "profiles.rescan", "profiles.broken", "profiles.merged_config",
-                     "profiles.neutral"],
+                     "profiles.neutral", "slicer.versions"],
         "limits": {"max_concurrent_jobs": 1, "job_history_limit": 200, "max_page_size": _MAX_PAGE},
     }
 
@@ -470,6 +487,7 @@ async def v1_create_job(
     manufacturer: Optional[str] = Form(None),
     model: Optional[str] = Form(None),
     nozzle: Optional[str] = Form(None),
+    slicer_version: Optional[str] = Form(None),
 ):
     key = request.headers.get("Idempotency-Key")
     fp = None
@@ -478,7 +496,7 @@ async def v1_create_job(
             raise _err(422, "invalid_idempotency_key", "Idempotency-Key must be 1-255 characters.")
         fp = hashlib.sha256(json.dumps(
             [hashlib.sha256(await file.read()).hexdigest(), plate, machine_uuid, process_uuid, filament_uuids,
-             export_3mf, geometry_only_retry, extra_config, manufacturer, model, nozzle],
+             export_3mf, geometry_only_retry, extra_config, manufacturer, model, nozzle, slicer_version],
             sort_keys=True).encode()).hexdigest()
         await file.seek(0)
         prior = _idem.get(key)
@@ -491,6 +509,7 @@ async def v1_create_job(
     if plate < 1:
         raise HTTPException(422, "plate must be >= 1.")
     _check_export_3mf(export_3mf)
+    _check_slicer_version(slicer_version)
     job_id = str(uuid.uuid4())
     _v1_jobs[job_id] = {"filename": file.filename, "created_at": time.time()}
     if key is not None:
