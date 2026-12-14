@@ -16,7 +16,7 @@ import re
 from difflib import SequenceMatcher
 from typing import Optional
 
-from app.profile_catalog import _first_or_default, parse_machine_name
+from app.profile_catalog import _first_or_default, names_machine, parse_machine_name
 
 _HIGH_FLOW_RE = re.compile(r"\s*\bhigh[\s_-]?flow\b", re.IGNORECASE)
 _SLUG_RE = re.compile(r"[^a-z0-9.]+")
@@ -149,7 +149,7 @@ class NeutralIndex:
             for ptype in ("machine", "process", "filament"):
                 rows = sorted(
                     json.dumps(
-                        [e["uuid"], e["name"], e.get("compatible_printers"), e.get("nozzle_diameter"),
+                        [e["uuid"], e["name"], e.get("compatible_printers"), e.get("inherits"), e.get("nozzle_diameter"),
                          e.get("bed_size_x"), e.get("bed_size_y")],
                         sort_keys=True, default=str,
                     )
@@ -219,8 +219,14 @@ class NeutralIndex:
                 models.add(f"{m.manufacturer} {m.model}")
         return sorted(models)
 
+    def _scope_entry(self, machine: dict) -> dict:
+        """The machine whose vendor bundle scopes universal presets: a user machine built directly on a system machine
+        is scoped by that parent (Orca treats it as that printer); any other machine by itself."""
+        parent = self._machine_by_name.get(machine.get("inherits") or "") if machine.get("source") == "user" else None
+        return parent.entry if parent is not None and parent.entry.get("source") != "user" else machine
+
     def machine_presets(self, machine: MachineInfo, kinds: tuple[str, ...]) -> list[dict]:
-        name = machine.entry["name"]
+        scope = self._scope_entry(machine.entry)
         out: dict[str, dict] = {}
         for kind in kinds:
             for e in self._catalog._catalog[kind]:
@@ -228,9 +234,9 @@ class NeutralIndex:
                 if not _instantiable(e):
                     continue
                 if compat:
-                    if name not in compat:
+                    if not names_machine(e, machine.entry):
                         continue
-                elif not _universal_applies(machine.entry, e):
+                elif not _universal_applies(scope, e):
                     continue
                 item = {"ref": make_ref(kind, e["name"]), "uuid": e["uuid"], "name": e["name"], "kind": kind}
                 models = self._compatible_models(e)

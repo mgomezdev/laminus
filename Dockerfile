@@ -1,4 +1,4 @@
-FROM ubuntu:24.04
+FROM ubuntu:24.04 AS base
 
 # Avoid prompts during package installation
 ENV DEBIAN_FRONTEND=noninteractive
@@ -48,23 +48,46 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Create configuration directory
 RUN mkdir -p /config
 
+# Set environment variables for OrcaSlicer execution
+ENV DISPLAY=:99
+ENV PYTHONUNBUFFERED=1
+ENV ORCA_VERSION=2.5.3
+
+COPY --chmod=755 entrypoint.sh /entrypoint.sh
+ENTRYPOINT ["/entrypoint.sh"]
+
+FROM base AS orca-desktop
+RUN apt-get update && apt-get install -y --no-install-recommends locales x11vnc \
+    && localedef -i en_US -f UTF-8 en_US.UTF-8 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --chmod=755 scripts/orca-desktop.sh /usr/local/bin/orca-desktop
+COPY --chmod=755 scripts/orca-desktop.py /usr/local/bin/orca-diagnostics
+ENV LANG=en_US.UTF-8
+# The AppImage's bundled OpenSSL path is absent in the image. Provide the
+# installed trust store explicitly so Orca does not pause for a desktop prompt.
+ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+CMD ["orca-desktop"]
+
+FROM base AS laminus
+
 # Install Python requirements (using --break-system-packages for Ubuntu 24.04 system python pip)
 COPY requirements.txt /requirements.txt
 RUN pip3 install --no-cache-dir --break-system-packages -r /requirements.txt
 
+# Orca Cloud gui-mode sign-in: OrcaSlicer's own window shared to the browser (x11vnc + noVNC),
+# and a UTF-8 locale so Orca does not stop on its "switching language failed" dialog.
+# Installed after pip: novnc pulls Debian Python packages (typing_extensions) that pip cannot
+# replace, so installing them first fails the requirements step.
+RUN apt-get update && apt-get install -y --no-install-recommends locales x11vnc novnc \
+    && localedef -i en_US -f UTF-8 en_US.UTF-8 \
+    && rm -rf /var/lib/apt/lists/*
+ENV LANG=en_US.UTF-8
+
 # Set up working directory for the application
 WORKDIR /workspace
 COPY app /workspace/app
-COPY entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
-
-# Set environment variables for OrcaSlicer execution
-ENV DISPLAY=:99
-ENV PYTHONUNBUFFERED=1
-ENV ORCA_VERSION=2.4.2
 
 # Expose port for FastAPI server
 EXPOSE 5000
 
-ENTRYPOINT ["/entrypoint.sh"]
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "5000"]
