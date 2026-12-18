@@ -34,14 +34,6 @@ Instance = tuple[str, int]          # (object id, instance index)
 Origins = dict[str, list[dict]]     # {object id: [origin per instance]}
 
 
-class NothingFits(Exception):
-    """Nothing in the selection fits this machine's bed (or survives together / max_parts)."""
-
-    def __init__(self, message: str, details: Optional[list[dict]] = None):
-        super().__init__(message)
-        self.details = details or []
-
-
 # ------------------------------------------------------------------ inputs
 
 def stl_project(stl_path: str, dst: str, name: str, project_settings: dict) -> None:
