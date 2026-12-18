@@ -73,12 +73,6 @@ def bed_rect(project_settings: dict) -> Optional[tuple[float, float, float, floa
     return rect if rect[2] > rect[0] and rect[3] > rect[1] else None
 
 
-def bed_size(project_settings: dict) -> Optional[tuple[float, float]]:
-    """(W, D) of ``printable_area``, or None if absent/garbled."""
-    rect = bed_rect(project_settings)
-    return (rect[2] - rect[0], rect[3] - rect[1]) if rect else None
-
-
 def plate_origin(index0: int, n_plates: int, w: float, d: float) -> tuple[float, float]:
     cols = max(1, math.ceil(math.sqrt(n_plates)))
     col, row = index0 % cols, index0 // cols

@@ -335,6 +335,20 @@ def _binary_or_422(slicer_version: Optional[str]) -> Optional[str]:
     return None if binary == main.ORCA_BINARY else binary
 
 
+def _checked_plate_and_export(plate: int, export_3mf: Optional[str]) -> Optional[str]:
+    """422 unless `plate` >= 1 and `export_3mf` (if given) is a safe `.3mf` name; returns the sanitised name."""
+    if plate < 1:
+        raise HTTPException(status_code=422, detail="plate must be >= 1.")
+    if export_3mf:
+        try:
+            export_3mf = main._safe_filename(export_3mf)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+        if not export_3mf.lower().endswith(".3mf"):
+            raise HTTPException(status_code=422, detail="export_3mf must end with .3mf")
+    return export_3mf
+
+
 async def start_slice(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
@@ -369,16 +383,7 @@ async def start_slice(
     except (ValueError, TypeError):
         raise HTTPException(status_code=422, detail="filament_uuids must be a non-empty JSON array.")
 
-    if plate < 1:
-        raise HTTPException(status_code=422, detail="plate must be >= 1.")
-
-    if export_3mf:
-        try:
-            export_3mf = main._safe_filename(export_3mf)
-        except ValueError as e:
-            raise HTTPException(status_code=422, detail=str(e))
-        if not export_3mf.lower().endswith(".3mf"):
-            raise HTTPException(status_code=422, detail="export_3mf must end with .3mf")
+    export_3mf = _checked_plate_and_export(plate, export_3mf)
 
     # Machine lookup: prefer stable UUID, fall back to (manufacturer, model, nozzle) tuple.
     if machine_uuid:
@@ -548,16 +553,7 @@ async def slice_prepared(
 ):
     geometry_only_retry = main._form_default_false(geometry_only_retry)
     binary = _binary_or_422(slicer_version)
-    if plate < 1:
-        raise HTTPException(status_code=422, detail="plate must be >= 1.")
-
-    if export_3mf:
-        try:
-            export_3mf = main._safe_filename(export_3mf)
-        except ValueError as e:
-            raise HTTPException(status_code=422, detail=str(e))
-        if not export_3mf.lower().endswith(".3mf"):
-            raise HTTPException(status_code=422, detail="export_3mf must end with .3mf")
+    export_3mf = _checked_plate_and_export(plate, export_3mf)
 
     # Count "pending" too: a job stays "pending" until its background task (which
     # Starlette only runs after the response is sent) flips it to "slicing", so a
