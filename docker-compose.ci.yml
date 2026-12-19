@@ -1,0 +1,5 @@
+# CI only (.github/workflows/ci.yml, api-live): run the image the workflow built with its layer cache, tagged
+# laminus:ci, instead of building it again. Use with `up --no-build`.
+services:
+  laminus:
+    image: laminus:ci

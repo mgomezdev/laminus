@@ -19,13 +19,18 @@ jobs:
   # A pull request into develop that touches only documentation (docs/**, any *.md) sets code=false and every job
   # below is skipped: no mock image, no cross-service e2e. Pushes, tags, release pull requests into main and any pull
   # request with one other file run everything; so does a diff that cannot be computed. No test reads a docs file
-  # (if one ever does, exclude that path here). Branch rulesets should require the `gate` job at the bottom: a check
+  # (if one ever does, exclude that path here). Branch rulesets should require the gate job at the bottom: a check
   # created inside a called workflow ("e2e-core / e2e") does not exist when its caller is skipped.
+  #
+  # desktop=false on a pull request into develop that touches none of the files the OrcaSlicer desktop image and its
+  # plugin-host test are built from (see DESKTOP_PATHS): orca-desktop is skipped there. It never reads app/. Pushes,
+  # tags and release pull requests into main always run it, and the release gate fails if it was skipped.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       code: ${{ steps.filter.outputs.code }}
+      desktop: ${{ steps.filter.outputs.desktop }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,9 +40,15 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          # Everything the orca-desktop job builds or runs: the image (Dockerfile, .dockerignore, line endings), any
+          # compose file or .env `docker compose` picks up without -f, the entrypoint and desktop scripts, the host
+          # pytest run (requirements.txt, pytest.ini, tests/conftest.py), the live test and its plugin fixtures, and
+          # this workflow.
+          DESKTOP_PATHS: '^(Dockerfile|\.dockerignore|\.gitattributes|\.env|(docker-)?compose[^/]*\.ya?ml|entrypoint\.sh|requirements\.txt|pytest\.ini|tests/conftest\.py|scripts/orca-desktop\.(sh|py)|tests/test_orca_desktop_live\.py|tests/fixtures/orca_plugins/|\.github/workflows/ci\.yml)'
         run: |
           set -euo pipefail
           code=true
+          desktop=true
           # --no-renames: a code file renamed into docs/ is listed under its old path too.
           if [ "$EVENT" = "pull_request" ] && [ "$BASE_REF" != "main" ] && files="$(git diff --name-only --no-renames "$BASE_SHA"...HEAD)" && [ -n "$files" ]; then
             # Count the paths that are neither under docs/ nor a Markdown file. Counted from a here-string, not
@@ -45,8 +56,11 @@ jobs:
             # reads as "no match", i.e. docs-only.
             other="$(grep -cvE '^docs/|\.md$' <<<"$files" || true)"
             if [ "$other" = "0" ]; then code=false; fi
+            hits="$(grep -cE "$DESKTOP_PATHS" <<<"$files" || true)"
+            if [ "$hits" = "0" ]; then desktop=false; fi
           fi
           echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+          echo "desktop=$desktop" | tee -a "$GITHUB_OUTPUT"
 
   spec:
     needs: [changes]
@@ -112,7 +126,8 @@ jobs:
 
   orca-desktop:
     needs: [changes]
-    if: needs.changes.outputs.code != 'false'      # anything but an explicit docs-only verdict runs the job
+    # Skipped only on a develop pull request that touches no desktop path (see `changes`).
+    if: needs.changes.outputs.code != 'false' && needs.changes.outputs.desktop != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -137,7 +152,20 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt pytest pytest-asyncio httpx
-      - run: docker compose up --build -d laminus
+      # Build the image with the GitHub Actions layer cache (an uncached `compose up --build` spent 1.5-2 min here),
+      # then start it without rebuilding: docker-compose.ci.yml names the service image laminus:ci.
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: laminus
+          push: false
+          load: true
+          tags: laminus:ci
+          cache-from: type=gha,scope=laminus-app
+          # Only pushes write the cache: PRs read develop's, so they don't fill the repo's cache quota with one image each.
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=laminus-app' || '' }}
+      - run: docker compose -f docker-compose.yml -f docker-compose.ci.yml up --no-build -d laminus
       - name: Verify the v1 deployment on OrcaSlicer 2.5.3
         env:
           LAMINUS_URL: http://localhost:5000
@@ -151,9 +179,9 @@ jobs:
             tests/test_pack_quantities_live.py tests/test_object_labels_live.py \
             tests/test_user_machine_live.py
       - if: failure()
-        run: docker compose logs --no-color --tail=120 laminus
+        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml logs --no-color --tail=120 laminus
       - if: always()
-        run: docker compose down --volumes
+        run: docker compose -f docker-compose.yml -f docker-compose.ci.yml down --volumes
 
   # Browser e2e for the dashboard: the real app (uvicorn) against mock/orca_cli.py,
   # driven through Chromium. e2e/conftest.py shims orcaslicer + xvfb-run itself.
@@ -318,25 +346,21 @@ jobs:
             openapi.json
             openapi-v1.json
 
-  # The one check a branch ruleset should require (see `changes`). Always runs; green only when every job it needs
-  # succeeded or was skipped.
+  # The one check each branch ruleset requires. Always runs. scripts/ci_gate.py: on a pull request into develop every
+  # job must have succeeded or been skipped; on a pull request into main and on every push, every job must have
+  # succeeded (nothing skipped). On a pull request into main it reports as `release-gate`, which "main release gate"
+  # requires, so a lax `gate` left on a commit (a develop PR retargeted to main) can never satisfy it.
   gate:
+    name: ${{ github.event.pull_request.base.ref == 'main' && 'release-gate' || 'gate' }}
     needs: [changes, spec, test, orca-desktop, api-live, e2e-ui, mock-image, e2e-core]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Every required job succeeded or was skipped
+      - uses: actions/checkout@v4
+      - name: Every job this tier needs passed
         env:
           RESULTS: ${{ toJSON(needs) }}
-        run: |
-          echo "$RESULTS"
-          python3 - <<'PY'
-          import json, os, sys
-          needs = json.loads(os.environ["RESULTS"])
-          bad = {job: n["result"] for job, n in needs.items() if n["result"] not in ("success", "skipped")}
-          if needs["changes"]["result"] != "success":
-              bad["changes"] = needs["changes"]["result"]     # the filter itself may never be skipped
-          print("failed:", bad or "none")
-          sys.exit(1 if bad else 0)
-          PY
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: python3 scripts/ci_gate.py
