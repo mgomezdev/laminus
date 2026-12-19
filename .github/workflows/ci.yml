@@ -40,9 +40,11 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          # Everything the orca-desktop job builds or runs: the desktop image stage, its compose service and
-          # entrypoint, its scripts, the live test and its plugin fixtures, and this workflow.
-          DESKTOP_PATHS: '^(Dockerfile|docker-compose\.yml|entrypoint\.sh|scripts/orca-desktop\.(sh|py)|tests/test_orca_desktop_live\.py|tests/fixtures/orca_plugins/|\.github/workflows/ci\.yml)'
+          # Everything the orca-desktop job builds or runs: the image (Dockerfile, .dockerignore, line endings), any
+          # compose file or .env `docker compose` picks up without -f, the entrypoint and desktop scripts, the host
+          # pytest run (requirements.txt, pytest.ini, tests/conftest.py), the live test and its plugin fixtures, and
+          # this workflow.
+          DESKTOP_PATHS: '^(Dockerfile|\.dockerignore|\.gitattributes|\.env|(docker-)?compose[^/]*\.ya?ml|entrypoint\.sh|requirements\.txt|pytest\.ini|tests/conftest\.py|scripts/orca-desktop\.(sh|py)|tests/test_orca_desktop_live\.py|tests/fixtures/orca_plugins/|\.github/workflows/ci\.yml)'
         run: |
           set -euo pipefail
           code=true
@@ -161,7 +163,8 @@ jobs:
           load: true
           tags: laminus:ci
           cache-from: type=gha,scope=laminus-app
-          cache-to: type=gha,mode=max,scope=laminus-app
+          # Only pushes write the cache: PRs read develop's, so they don't fill the repo's cache quota with one image each.
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=laminus-app' || '' }}
       - run: docker compose -f docker-compose.yml -f docker-compose.ci.yml up --no-build -d laminus
       - name: Verify the v1 deployment on OrcaSlicer 2.5.3
         env:

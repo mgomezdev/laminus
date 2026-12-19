@@ -61,6 +61,7 @@ def test_the_gate_always_runs_and_reports_a_release_specific_name():
 def test_only_orca_desktop_is_path_gated_beyond_docs_only():
     gated = {job for job, j in JOBS.items() if "desktop" in str(j.get("if", ""))}
     assert gated == {"orca-desktop"}
+    assert JOBS["orca-desktop"]["if"] == "needs.changes.outputs.code != 'false' && needs.changes.outputs.desktop != 'false'"
     assert JOBS["api-live"]["if"] == "needs.changes.outputs.code != 'false'"
 
 
@@ -70,12 +71,14 @@ DESKTOP = re.compile(JOBS["changes"]["steps"][1]["env"]["DESKTOP_PATHS"])
 @pytest.mark.parametrize("path", [
     "Dockerfile", "docker-compose.yml", "entrypoint.sh", "scripts/orca-desktop.sh", "scripts/orca-desktop.py",
     "tests/test_orca_desktop_live.py", "tests/fixtures/orca_plugins/laminus_ci.py", ".github/workflows/ci.yml",
+    "requirements.txt", "pytest.ini", "tests/conftest.py", ".dockerignore", ".gitattributes", ".env", "compose.yaml",
+    "docker-compose.override.yml", "compose.override.yml", "docker-compose.ci.yml",
 ])
 def test_desktop_paths_run_orca_desktop(path):
     assert DESKTOP.search(path)
 
 
 @pytest.mark.parametrize("path", ["app/main.py", "app/routes/slicing.py", "tests/test_api_v1.py", "mock/server.py",
-                                  "docker-compose.ci.yml", "scripts/export_openapi.py"])
+                                  "requirements-dev.txt", "scripts/export_openapi.py", "tests/test_pack_next.py"])
 def test_other_paths_skip_orca_desktop_on_a_develop_pull_request(path):
     assert not DESKTOP.search(path)
