@@ -19,6 +19,7 @@
   "filament_colour",
   "filament_colour_type",
   "filament_dev_ams_drying_ams_limitations",
+  "filament_dev_value_count",
   "filament_end_gcode",
   "filament_extruder_variant",
   "filament_ids",

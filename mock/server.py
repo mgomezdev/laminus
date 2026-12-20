@@ -153,7 +153,7 @@ def _check_export_3mf(export_3mf: Optional[str]) -> None:
         raise HTTPException(422, "export_3mf must end with .3mf")
 
 
-MOCK_SLICER_VERSIONS = {"default": "2.5.3", "versions": ["2.5.3", "2.3.0"]}
+MOCK_SLICER_VERSIONS = {"default": "2.5.4", "versions": ["2.5.4", "2.3.0"]}
 
 
 def _check_slicer_version(slicer_version: Optional[str]) -> None:
@@ -173,8 +173,8 @@ async def health():
     return {
         "status": "healthy",
         "orcaslicer_installed": True,
-        "orcaslicer_version": "mock-2.5.3",
-        "orca_version": "2.5.3",
+        "orcaslicer_version": "mock-2.5.4",
+        "orca_version": "2.5.4",
         "config_mounted": True,
         "system_profiles_available": True,
         "catalog_loaded": True,
@@ -446,7 +446,7 @@ async def v1_capabilities():
         "api_version": "v1",
         "supported_versions": ["v1"],
         "legacy": {"prefix": "/api", "deprecated": True, "retired": True, "sunset": "2026-10-24", "policy": "docs/api-versioning.md"},
-        "engine": {"name": "orcaslicer", "version": "2.5.3", "binary_version": "mock-2.5.3"},
+        "engine": {"name": "orcaslicer", "version": "2.5.4", "binary_version": "mock-2.5.4"},
         "ready": {"catalog": True},
         "features": ["jobs", "jobs.idempotency", "pagination.cursor", "profiles", "pack", "arrange", "health",
                      "slice.prepared", "profiles.rescan", "profiles.broken", "profiles.merged_config",
