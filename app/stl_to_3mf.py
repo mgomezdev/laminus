@@ -75,12 +75,18 @@ def _parse_ascii(path: str) -> list[tuple]:
 
 def _mesh_body(tris: list[tuple], indent: str) -> tuple[str, str]:
     """Return (vertices_block, triangles_block) as newline-joined lines at *indent*."""
-    vlines, tlines = [], []
-    for i, tri in enumerate(tris):
-        for x, y, z in tri:
-            vlines.append(f'{indent}<vertex x="{x}" y="{y}" z="{z}"/>')
-        base = i * 3
-        tlines.append(f'{indent}<triangle v1="{base}" v2="{base+1}" v3="{base+2}"/>')
+    # STL stores three corners per facet. Orca does not join them when it loads a 3MF, so
+    # corners at the same position must share one vertex or every mesh reads as non-manifold.
+    vlines, tlines, ids = [], [], {}
+    for tri in tris:
+        corners = []
+        for v in tri:
+            i = ids.get(v)
+            if i is None:
+                i = ids[v] = len(vlines)
+                vlines.append(f'{indent}<vertex x="{v[0]}" y="{v[1]}" z="{v[2]}"/>')
+            corners.append(i)
+        tlines.append(f'{indent}<triangle v1="{corners[0]}" v2="{corners[1]}" v3="{corners[2]}"/>')
     return "\n".join(vlines), "\n".join(tlines)
 
 
