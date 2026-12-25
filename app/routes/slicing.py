@@ -116,6 +116,7 @@ async def run_orcaslicer_task(
     # once extraction tells us whether the input carried a plate layout.
     slice_plate = plate_id
     arrange = "1"
+    keep_generator = binary is None
 
     async def _attempt(slice_input: str, label: str) -> bool:
         cmd = [
@@ -123,6 +124,8 @@ async def run_orcaslicer_task(
             binary or main.ORCA_BINARY, "--slice", str(slice_plate),
             "--outputdir", output_dir, "--arrange", arrange,
         ]
+        if keep_generator:
+            cmd.append("--allow-newer-file")
         if export_3mf:
             cmd.extend(["--export-3mf", export_3mf])
         cmd.append(slice_input)
@@ -147,11 +150,13 @@ async def run_orcaslicer_task(
             return False
 
     # OrcaSlicer 2.3.2 on Linux segfaults when the 3MF's Application metadata
-    # contains a version string (e.g. "BambuStudio-2.3.2"). Strip it first.
+    # contains a version string (e.g. "BambuStudio-2.3.2"), so a pinned (older) install
+    # still gets it stripped. The default install keeps it: see strip_application_version.
     if input_file_path.lower().endswith(".3mf"):
         fixed_path = input_file_path[:-4] + "_fixed.3mf"
         try:
-            for note in await asyncio.to_thread(_strip_app_version, input_file_path, fixed_path):
+            for note in await asyncio.to_thread(
+                    _strip_app_version, input_file_path, fixed_path, keep_generator=keep_generator):
                 job_logger.log(f"Rewrote project setting {note}")
             input_file_path = fixed_path
         except Exception as exc:
