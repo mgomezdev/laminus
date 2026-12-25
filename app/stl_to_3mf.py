@@ -227,9 +227,16 @@ def inject_stls_into_3mf(
 # values in .model files contain version strings.  Two known triggers:
 #   - <metadata name="Application">BambuStudio-2.3.2</metadata>  (dash-version suffix)
 #   - <metadata name="OrcaSlicer">2.4.1</metadata>               (bare version, v2.4.1+)
-# Strip both by removing those metadata elements entirely; they are informational only.
+# Application is NOT just informational: without it Orca treats a Bambu/Orca project as a
+# generic 3MF, drops per-part filament assignments, and with several filaments can slice
+# only the first layer while reporting success. So a slice on the default install keeps it
+# (see keep_generator); the crash was never seen on 2.5.x.
 _VERSION_META_RE = re.compile(
     r'[ \t]*<metadata\s+name="(?:Application|OrcaSlicer)"\s*>[^<]*</metadata>\r?\n?',
+    re.IGNORECASE,
+)
+_ORCA_TAG_META_RE = re.compile(
+    r'[ \t]*<metadata\s+name="OrcaSlicer"\s*>[^<]*</metadata>\r?\n?',
     re.IGNORECASE,
 )
 
@@ -238,11 +245,14 @@ _VERSION_META_RE = re.compile(
 MAX_3MF_UNCOMPRESSED_BYTES = int(os.environ.get("MAX_3MF_UNCOMPRESSED_BYTES", 2 * 1024**3))
 
 
-def strip_application_version(src_path: str, dst_path: str, fix_settings: bool = True) -> list[str]:
+def strip_application_version(src_path: str, dst_path: str, fix_settings: bool = True,
+                              keep_generator: bool = False) -> list[str]:
     """Copy *src_path* to *dst_path* with two fixes for OrcaSlicer Linux slice bugs:
 
     1. Remove version-bearing metadata tags from .model files to avoid segfaults
        (triggered by Application/OrcaSlicer metadata in both v2.3.x and v2.4.x).
+       With *keep_generator* only the OrcaSlicer tag goes; Application stays, and the
+       caller must pass ``--allow-newer-file`` (Bambu versions read as newer than Orca's).
 
     2. Add the per-layer ``G92 E0`` OrcaSlicer requires for relative extrusion when
        project_settings.config lacks it (see ``ensure_extruder_reset_per_layer``).
@@ -273,7 +283,7 @@ def strip_application_version(src_path: str, dst_path: str, fix_settings: bool =
                 data = b"".join(chunks)
                 if item.filename.endswith(".model"):
                     text = data.decode("utf-8", errors="replace")
-                    text = _VERSION_META_RE.sub("", text)
+                    text = (_ORCA_TAG_META_RE if keep_generator else _VERSION_META_RE).sub("", text)
                     data = text.encode("utf-8")
                 elif fix_settings and item.filename == "Metadata/project_settings.config":
                     try:

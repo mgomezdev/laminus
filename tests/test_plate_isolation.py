@@ -213,3 +213,50 @@ def test_plate_isolation_feature_flag():
     from fastapi.testclient import TestClient
     import app.main as main_mod
     assert "slice.plate_isolation" in TestClient(main_mod.app).get("/api/v1").json()["features"]
+
+
+def test_assemble_keeps_only_the_extracted_plates_objects(tmp_path):
+    """Orca refuses a 3MF whose <assemble> names an object with no build item."""
+    src = tmp_path / "a.3mf"
+    _multi(src)
+    with zipfile.ZipFile(src) as z:
+        entries = {n: z.read(n) for n in z.namelist()}
+    asm = "".join(f'<assemble_item object_id="{o}" instance_id="0"/>' for o in ("2", "4", "6", "8"))
+    entries["Metadata/model_settings.config"] = entries["Metadata/model_settings.config"].replace(
+        b"</config>", f"<assemble>{asm}</assemble></config>".encode())
+    with zipfile.ZipFile(src, "w") as z:
+        for n, data in entries.items():
+            z.writestr(n, data)
+
+    out = tmp_path / "b.3mf"
+    extract_plate(str(src), 2, str(out))
+
+    with zipfile.ZipFile(out) as z:
+        ms = z.read("Metadata/model_settings.config").decode()
+    assert sorted(re.findall(r'<assemble_item object_id="(\d+)"', ms)) == ["2", "4", "6"]
+
+
+@pytest.mark.parametrize("pinned", [False, True])
+def test_default_install_slices_with_the_generator_tag_kept(tmp_path, pinned):
+    """Without Application metadata Orca ignores per-part filaments; a pinned install still strips it."""
+    src = tmp_path / "g.3mf"
+    _multi(src)
+    with zipfile.ZipFile(src) as z:
+        entries = {n: z.read(n) for n in z.namelist()}
+    entries["3D/3dmodel.model"] = entries["3D/3dmodel.model"].replace(
+        b"<resources>", b'<metadata name="Application">BambuStudio-02.08.02.61</metadata>'
+                        b'<metadata name="OrcaSlicer">2.4.1</metadata><resources>')
+    with zipfile.ZipFile(src, "w") as z:
+        for n, data in entries.items():
+            z.writestr(n, data)
+    work = tmp_path / "w"
+    work.mkdir()
+    job, args = _run(work, src, 2, ["Metadata/plate_1.gcode"],
+                     **({"binary": "/opt/old/orcaslicer"} if pinned else {}))
+
+    assert job["status"] == "completed", job.get("error")
+    with zipfile.ZipFile(args[-1]) as z:
+        model = z.read("3D/3dmodel.model")
+    assert b'name="OrcaSlicer"' not in model
+    assert (b'name="Application"' in model) is not pinned
+    assert ("--allow-newer-file" in args) is not pinned
