@@ -209,6 +209,13 @@ def extract_plate(src: str, plate: int, dst: str, fallback_settings: Optional[di
             v = m.get("value") or ""
             if v.startswith("Metadata/"):
                 m.set("value", re.sub(rf"_{plate}(\.\w+)$", r"_1\1", v))
+        # Orca refuses the whole file ("can not be parsed") if <assemble> names an object
+        # that no longer has a build item.
+        asm = root.find("assemble")
+        if asm is not None:
+            for item in list(asm):
+                if item.get("object_id") not in kept:
+                    asm.remove(item)
         settings_out = b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="utf-8")
 
         custom_gcode = None
