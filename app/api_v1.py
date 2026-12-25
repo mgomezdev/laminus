@@ -192,6 +192,7 @@ def install(app: FastAPI, m) -> None:
         }
         if objects:  # BIZ-407: only on GET /jobs/{id}; list pages stay small
             view["objects"] = src.get("objects")
+            view["warnings"] = (live or {}).get("warnings") or src.get("warnings") or []
         return view
 
     @app.post(f"{PREFIX}/jobs", tags=["v1 jobs"], status_code=202, summary="Create a slice job",

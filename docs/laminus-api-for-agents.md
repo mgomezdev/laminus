@@ -103,6 +103,10 @@ log carries a `WARNING: no object manifest`. Callers must not parse or interpret
 `GET /api/v1/jobs/{id}` on a completed job adds `objects` (`null` otherwise; absent from
 list pages; kept after the artifact is downloaded):
 
+`GET /api/v1/jobs/{id}` also returns `warnings` (strings, usually empty): a broken mesh (holes or flipped
+facets) that Laminus repaired with Orca's `--repair`, and Orca's own plate warnings. Show them
+before printing. A failed job's `error` includes the plate warning when Orca gives one.
+
 ```json
 {"version": 1,
  "plates": [{"plate": 2,

@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, Response
 from app.project_config_builder import build_project_settings, embed_project_settings, replace_bambu_auto_sentinels
 from app.profile_catalog import compatible_with
 from app import object_labels as _labels
+from app.mesh_check import bad_edge_count as _bad_edge_count
 from app.plate_extract import (
     extract_plate as _extract_plate, retarget_plate as _retarget_plate,
     PlateExtractError as _PlateExtractError, PlateFitError as _PlateFitError,
@@ -117,6 +118,8 @@ async def run_orcaslicer_task(
     slice_plate = plate_id
     arrange = "1"
     keep_generator = binary is None
+    repair = False
+    warnings: list[str] = []
 
     async def _attempt(slice_input: str, label: str) -> bool:
         cmd = [
@@ -128,6 +131,8 @@ async def run_orcaslicer_task(
             cmd.append("--allow-newer-file")
         if export_3mf:
             cmd.extend(["--export-3mf", export_3mf])
+        if repair:
+            cmd.append("--repair")  # OrcaSlicer's "Fix Model"
         cmd.append(slice_input)
         job_logger.log(f"{label}: {' '.join(cmd)}")
         try:
@@ -236,6 +241,22 @@ async def run_orcaslicer_task(
         _fail(f"Could not enable object labels: {exc}", "Object label setup failed")
         return
 
+    # A broken mesh can slice "successfully" with walls missing, so have Orca repair it and say so.
+    # Sound meshes are left alone.
+    if input_file_path.lower().endswith(".3mf"):
+        try:
+            bad_edges = await asyncio.to_thread(_bad_edge_count, input_file_path)
+        except Exception as exc:
+            main.logger.warning("Job %s: mesh check failed: %s", job_id, exc)
+            warnings.append("The model could not be checked for holes. Check the preview before printing.")
+        else:
+            if bad_edges:
+                repair = True
+                warnings.append(f"Broken mesh ({bad_edges} bad edges): repaired automatically. "
+                                "Check the preview before printing.")
+        for text in warnings:
+            job_logger.log(f"WARNING: {text}")
+
     success = await _attempt(input_file_path, "Attempt 1")
 
     used_geometry_only = False
@@ -290,12 +311,14 @@ async def run_orcaslicer_task(
                 job_logger.log(f"WARNING: no object manifest: {exc}")
 
         if found:
+            warnings += _orca_plate_warnings(output_dir)
+            job["warnings"] = warnings
             job["status"] = "completed"
             job["sliced_file"] = found
             job["objects"] = object_manifest
             main._save_jobs()
             main._history_upsert(job_id, status="completed", sliced_file=os.path.basename(found),
-                             objects=object_manifest, error=None, updated_at=time.time())
+                             objects=object_manifest, warnings=warnings, error=None, updated_at=time.time())
             job_logger.log(f"Output: {os.path.basename(found)}")
             job_logger.log("__COMPLETED__")
         else:
@@ -307,6 +330,12 @@ async def run_orcaslicer_task(
             job_logger.log("__FAILED__: Missing output file")
     else:
         reason = _orca_result_error(output_dir)
+        # result.json's error_string is often just "Failed slicing the model"; the plate warning says why.
+        plate_reasons = _orca_plate_warnings(output_dir)
+        if plate_reasons:
+            reason = " ".join([reason or "slicing failed.", *plate_reasons])[:1000]
+        job["warnings"] = warnings
+        main._history_upsert(job_id, warnings=warnings)
         job["status"] = "failed"
         job["error"] = f"OrcaSlicer: {reason}" if reason else "OrcaSlicer slice process failed. See logs."
         main._save_jobs()
@@ -326,6 +355,17 @@ def _orca_result_error(output_dir: str) -> Optional[str]:
     except (OSError, ValueError, AttributeError):
         return None
     return msg.strip()[:500] if isinstance(msg, str) and msg.strip() else None
+
+
+def _orca_plate_warnings(output_dir: str) -> list[str]:
+    """What OrcaSlicer's GUI would show as plate warnings (empty layers, floating regions, ...)."""
+    try:
+        with open(os.path.join(output_dir, "result.json"), encoding="utf-8") as f:
+            plates = json.load(f).get("sliced_plates") or []
+        texts = [p.get("warning_message") for p in plates]
+    except (OSError, ValueError, AttributeError, TypeError):
+        return []
+    return [" ".join(t.split())[:500] for t in texts if isinstance(t, str) and t.strip()]
 
 
 SLICER_VERSION_DESC = ("OrcaSlicer release to slice with (one of `GET /api/v1/slicer/versions`); "

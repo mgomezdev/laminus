@@ -466,7 +466,7 @@ def _job_view(job_id: str) -> Optional[dict]:
         return None
     return {
         "id": job_id, "status": "completed", "filename": rec["filename"], "output_format": "gcode",
-        "error": None,
+        "error": None, "warnings": [],
         "artifact": {"name": f"{job_id}.gcode", "available": job_id not in _v1_downloaded},
         "created_at": rec["created_at"], "updated_at": rec["created_at"],
         "links": _job_links(job_id),

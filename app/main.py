@@ -444,7 +444,8 @@ def _catalog_cache_key() -> str:
 def _save_jobs() -> None:
     """Persist serialisable job metadata to disk (best-effort)."""
     serialisable = {
-        jid: {"id": jid, "status": j["status"], "error": j.get("error"), "created_at": j.get("_wall_created_at")}
+        jid: {"id": jid, "status": j["status"], "error": j.get("error"), "warnings": j.get("warnings", []),
+              "created_at": j.get("_wall_created_at")}
         for jid, j in jobs.items()
     }
     try:
@@ -472,6 +473,7 @@ def _load_jobs_on_startup() -> None:
             "id": jid,
             "status": j["status"],
             "error": j.get("error"),
+            "warnings": j.get("warnings", []),
             "sliced_file": None,
             "logger": None,
             "created_at": 0,
