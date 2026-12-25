@@ -1,4 +1,5 @@
-import json, os, struct, zipfile
+import json, os, re, struct, zipfile
+from collections import Counter
 import pytest
 from app.stl_to_3mf import stl_to_3mf, inject_stls_into_3mf
 
@@ -41,12 +42,13 @@ def test_ascii_stl_produces_valid_3mf(tmp_path):
         xml = zf.read("3D/3dmodel.model").decode()
         assert "<vertex" in xml and "<triangle" in xml
 
-def test_vertex_count_matches_triangles(tmp_path):
+def test_shared_corners_become_one_vertex(tmp_path):
     dst = str(tmp_path / "out.3mf")
     stl_to_3mf(_binary_stl(tmp_path, triangles=2), dst)
     with zipfile.ZipFile(dst) as zf:
         xml = zf.read("3D/3dmodel.model").decode()
-    assert xml.count("<vertex ") == 6
+    assert xml.count("<vertex ") == 3
+    assert xml.count("<triangle ") == 2
 
 def _make_template_3mf(path: str, extra_settings: dict | None = None) -> str:
     """Write a minimal valid template 3MF with project_settings.config."""
@@ -154,7 +156,8 @@ def test_inject_object_files_contain_geometry(tmp_path):
     with zipfile.ZipFile(out) as zf:
         obj_file = next(n for n in zf.namelist() if n.startswith("3D/Objects/"))
         xml = zf.read(obj_file).decode()
-    assert xml.count("<vertex ") == 6   # 2 triangles × 3 vertices
+    assert xml.count("<vertex ") == 3   # both triangles use the same 3 corners
+    assert xml.count("<triangle ") == 2
 
 
 def test_ascii_stl_with_zero_triangles_raises(tmp_path):
@@ -433,3 +436,49 @@ def test_strip_application_version_rejects_duplicate_entries(tmp_path):
             z.writestr("a.model", "<m/>")
     with pytest.raises(ValueError):
         mod.strip_application_version(str(dup), str(tmp_path / "o.3mf"))
+
+
+_CUBE_FACES = [(0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7), (0, 1, 5), (0, 5, 4),
+               (1, 2, 6), (1, 6, 5), (2, 3, 7), (2, 7, 6), (3, 0, 4), (3, 4, 7)]
+
+
+def _cube_stl(tmp_path):
+    corners = [(x * 10.0, y * 10.0, z * 10.0) for x, y, z in
+               [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)]]
+    path = str(tmp_path / "solid.stl")
+    with open(path, "wb") as f:
+        f.write(b"\x00" * 80 + struct.pack("<I", len(_CUBE_FACES)))
+        for face in _CUBE_FACES:
+            f.write(struct.pack("<12fH", 0, 0, 0, *[c for i in face for c in corners[i]], 0))
+    return path
+
+
+def assert_meshes_closed(threemf):
+    """Every mesh in the 3MF is watertight by vertex *index*, which is how Orca reads a 3MF."""
+    meshes = 0
+    with zipfile.ZipFile(threemf) as zf:
+        for name in zf.namelist():
+            if not name.endswith(".model"):
+                continue
+            for mesh in re.findall(r"<mesh>(.*?)</mesh>", zf.read(name).decode(), re.S):
+                edges = Counter()
+                for tri in re.findall(r'<triangle v1="(\d+)" v2="(\d+)" v3="(\d+)"', mesh):
+                    a, b, c = map(int, tri)
+                    edges.update([(a, b), (b, c), (c, a)])
+                assert edges and all(n == 1 and edges[(v, u)] == 1 for (u, v), n in edges.items())
+                assert mesh.count("<vertex ") == 8
+                meshes += 1
+    assert meshes
+
+
+def test_single_slice_mesh_is_closed(tmp_path):
+    out = str(tmp_path / "out.3mf")
+    stl_to_3mf(_cube_stl(tmp_path), out)
+    assert_meshes_closed(out)
+
+
+def test_packed_plate_mesh_is_closed(tmp_path):
+    template = _make_template_3mf(str(tmp_path / "tmpl.3mf"))
+    out = str(tmp_path / "out.3mf")
+    inject_stls_into_3mf(template, [_cube_stl(tmp_path)], out, [2])
+    assert_meshes_closed(out)

@@ -235,3 +235,17 @@ def test_choose_keeps_whole_units_in_plate_order():
 
 def test_pack_next_feature_flag():
     assert "pack.next" in TestClient(app).get("/api/v1").json()["features"]
+
+
+def test_pack_next_stl_mesh_is_closed():
+    with patch("app.main.catalog", _Catalog()), patch("asyncio.create_subprocess_exec", new=_fake_orca):
+        r = TestClient(app).post(
+            "/api/v1/pack/next", files=[("files", ("b.stl", _box_stl(40, 40, 20), "application/octet-stream"))],
+            data={"selection": json.dumps([{"file": "b.stl", "qty": 2}]), "machine_uuid": "m350"})
+    assert r.status_code == 200, r.text
+    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+        meshes = [m for n in z.namelist() if n.endswith(".model")
+                  for m in ET.fromstring(z.read(n)).iter() if m.tag.endswith("}mesh")]
+    assert meshes
+    for mesh in meshes:
+        assert len([e for e in mesh.iter() if e.tag.endswith("}vertex")]) == 8
