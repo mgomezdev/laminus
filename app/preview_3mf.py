@@ -25,6 +25,7 @@ from app.subset_3mf import (
 _NON_PRINTED_PARTS = {"modifier_part", "negative_part", "support_blocker", "support_enforcer"}
 _SUPERSAMPLE = 2
 _CLUSTER_ABOVE_TRIS = 300_000          # decimate huge meshes by vertex clustering
+_PLATE_CLUSTER_ABOVE_TRIS = 50_000     # plate renders: per object, before its copies are combined
 _MAX_CHUNK_SAMPLES = 2_000_000
 _DEFAULT_RGB = (158, 170, 188)
 
@@ -129,6 +130,51 @@ def _object_geometry(src: _Source, model_obj, res_by_id: dict, excluded_part_ids
 
 # ------------------------------------------------------------------ rasteriser
 
+def _spans(counts: np.ndarray):
+    """For runs of the given lengths: (run index, offset within the run) of every element."""
+    run = np.repeat(np.arange(len(counts)), counts)
+    return run, np.arange(counts.sum()) - np.repeat(np.cumsum(counts) - counts, counts)
+
+
+def _fill(best: np.ndarray, T: np.ndarray, shade: np.ndarray, W: int, dlo: float, dscale: float) -> None:
+    """Scanline fill of screen triangles *T* (n, 3, 3) into the z-buffer *best*. Vectorised, and the work follows the
+    pixels covered rather than bounding boxes, so long thin triangles stay cheap."""
+    top = np.clip(np.ceil(T[:, :, 1].min(1) - 0.5), 0, W - 1).astype(np.int64)
+    bottom = np.clip(np.floor(T[:, :, 1].max(1) - 0.5), -1, W - 1).astype(np.int64)
+    for s0 in range(0, len(T), 2000):                      # bounds memory: at most 2000 x W rows at a time
+        tri, row = _spans(np.maximum(bottom[s0:s0 + 2000] - top[s0:s0 + 2000] + 1, 0))
+        tri += s0
+        y = top[tri] + row + 0.5
+        lo, hi = np.full(len(tri), np.inf), np.full(len(tri), -np.inf)
+        for i, j in ((0, 1), (1, 2), (2, 0)):
+            a, b = T[tri, i], T[tri, j]
+            dy = b[:, 1] - a[:, 1]
+            hit = (np.minimum(a[:, 1], b[:, 1]) <= y) & (y <= np.maximum(a[:, 1], b[:, 1])) & (dy != 0)
+            x = a[:, 0] + (y - a[:, 1]) / np.where(dy == 0, 1, dy) * (b[:, 0] - a[:, 0])
+            lo, hi = np.where(hit, np.minimum(lo, x), lo), np.where(hit, np.maximum(hi, x), hi)
+        ok = hi >= lo
+        tri, y, lo, hi = tri[ok], y[ok], lo[ok], hi[ok]
+        first = np.clip(np.ceil(lo - 0.5), 0, W - 1).astype(np.int64)
+        count = np.maximum(np.clip(np.floor(hi - 0.5), -1, W - 1).astype(np.int64) - first + 1, 0)
+        for r0 in range(0, len(tri), 4000):                # at most 4000 x W pixels at a time
+            r, off = _spans(count[r0:r0 + 4000])
+            r += r0
+            t = T[tri[r]]
+            ix, iy = first[r] + off, y[r].astype(np.int64)
+            # depth on the triangle's plane at the pixel centre
+            e1, e2 = t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
+            det = e1[:, 0] * e2[:, 1] - e2[:, 0] * e1[:, 1]
+            dx, dyy = ix + 0.5 - t[:, 0, 0], y[r] - t[:, 0, 1]
+            flat = np.abs(det) < 1e-9
+            det = np.where(flat, 1, det)
+            u = (dx * e2[:, 1] - dyy * e2[:, 0]) / det
+            v = (dyy * e1[:, 0] - dx * e1[:, 1]) / det
+            depth = np.clip(t[:, 0, 2] + u * e1[:, 2] + v * e2[:, 2], t[:, :, 2].min(1), t[:, :, 2].max(1))
+            q = ((depth - dlo) * dscale).astype(np.int64)
+            val = ((q << 8) | shade[tri[r]])[~flat]
+            np.maximum.at(best, (iy * W + ix)[~flat], val)
+
+
 def _render(parts: list[tuple[np.ndarray, np.ndarray]], size: int,
             rgb: tuple[int, int, int]) -> Optional[np.ndarray]:
     """Return an (size, size, 4) uint8 RGBA image, or None when there is nothing to draw."""
@@ -174,7 +220,10 @@ def _render(parts: list[tuple[np.ndarray, np.ndarray]], size: int,
     shade = np.clip(0.30 + 0.45 * (n @ view) + 0.35 * np.clip(n @ light, 0, None), 0.0, 1.0)
 
     ext = np.maximum(T[:, :, :2].max(1) - T[:, :, :2].min(1), 0).max(1)
-    k_tri = np.where(ext < 1.2, 1, np.minimum(np.ceil(ext / 0.8).astype(int), 60))
+    # Small triangles are point sampled. One too big for 60 steps an edge would come out full of holes, so it is
+    # scanline filled instead.
+    big = np.nonzero(ext > 0.8 * 60)[0]
+    k_tri = np.where((ext < 1.2) | (ext > 0.8 * 60), 1, np.ceil(ext / 0.8).astype(int))
 
     # z-buffer by packed integer keys: (pixel << 32) | (quantised depth << 8) | shade8.
     # Sorting the keys puts the nearest sample last within each pixel.
@@ -208,25 +257,8 @@ def _render(parts: list[tuple[np.ndarray, np.ndarray]], size: int,
             win = (kv >> 8) > (best[u] >> 8)
             best[u[win]] = kv[win]
 
-    # Point sampling is capped at 60 steps an edge, which leaves a bigger triangle full of holes: also fill those
-    # pixel by pixel.
-    for i in np.nonzero(ext > 0.8 * 60)[0]:
-        a, b, c = T[i]
-        det = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
-        if abs(det) < 1e-9:
-            continue
-        x0, y0 = np.floor(T[i, :, :2].min(0)).astype(int).clip(0, W - 1)
-        x1, y1 = np.floor(T[i, :, :2].max(0)).astype(int).clip(0, W - 1)
-        gx, gy = np.meshgrid(np.arange(x0, x1 + 1), np.arange(y0, y1 + 1))
-        dx, dy = gx + 0.5 - a[0], gy + 0.5 - a[1]
-        u1 = (dx * (c[1] - a[1]) - dy * (c[0] - a[0])) / det
-        u2 = (dy * (b[0] - a[0]) - dx * (b[1] - a[1])) / det
-        inside = (u1 >= 0) & (u2 >= 0) & (u1 + u2 <= 1)
-        pix = gy[inside] * W + gx[inside]
-        depth = a[2] + u1[inside] * (b[2] - a[2]) + u2[inside] * (c[2] - a[2])
-        q = ((depth - dlo) * dscale).astype(np.int64)
-        win = q > (best[pix] >> 8)
-        best[pix[win]] = (q[win] << 8) | shade8[i]
+    if len(big):
+        _fill(best, T[big], shade8[big], W, dlo, dscale)
 
     zbuf = np.where(best >= 0, 0.0, -np.inf)
     shbuf = np.where(best >= 0, (best & 0xFF) / 255.0, 0.0)
@@ -348,8 +380,9 @@ def object_previews(src_path: str, size: int = 256, with_images: bool = True) ->
     return out
 
 
-def plate_images(src_path: str, size: int = 512) -> dict[int, bytes]:
-    """PNG per plate, every instance where the plate has it. A plate with nothing printable is left out."""
+def plate_images(src_path: str, size: int = 512, skip: frozenset[str] = frozenset()) -> dict[int, bytes]:
+    """PNG per plate, every instance where the plate has it. Left out: a plate with nothing printable, and one whose
+    ``Metadata/plate_{N}.png`` is in *skip*."""
     with open_zip(src_path) as z:
         model = _parse(z.read(MODEL))
         ms = _parse(z.read(MODEL_SETTINGS))
@@ -365,37 +398,47 @@ def plate_images(src_path: str, size: int = 512) -> dict[int, bytes]:
             items.setdefault(it.get("objectid"), []).append(it)
         info = {o.get("id"): o for o in ms.findall("object")}
         src = _Source(z)
+        geometry: dict[str, list] = {}
+
+        def shape(oid: str):
+            """One object's meshes, thinned when heavy: a plate concatenates every copy before drawing."""
+            if oid not in geometry:
+                excluded = {int(p.get("id")) for p in info[oid].findall("part")
+                            if p.get("subtype") in _NON_PRINTED_PARTS}
+                geometry[oid] = [_cluster(v, t, cells=size) if len(t) > _PLATE_CLUSTER_ABOVE_TRIS else (v, t)
+                                 for v, t in _object_geometry(src, res_by_id[oid], res_by_id, excluded)]
+            return geometry[oid]
+
         out: dict[int, bytes] = {}
         for n, plate in enumerate(ms.findall("plate"), start=1):
+            number = int(_meta(plate, "plater_id") or n)
+            if f"Metadata/plate_{number}.png" in skip:
+                continue
             parts: list[tuple[np.ndarray, np.ndarray]] = []
             rgb = None
             for mi in plate.findall("model_instance"):
                 oid, k = _meta(mi, "object_id"), int(_meta(mi, "instance_id") or 0)
                 if oid not in res_by_id or oid not in info or k >= len(items.get(oid, [])):
                     continue
-                excluded = {int(p.get("id")) for p in info[oid].findall("part")
-                            if p.get("subtype") in _NON_PRINTED_PARTS}
                 m, t = _mats(items[oid][k].get("transform"))
-                parts += [(v @ m + t, tris) for v, tris in
-                          _object_geometry(src, res_by_id[oid], res_by_id, excluded)]
+                parts += [(v @ m + t, tris) for v, tris in shape(oid)]
                 ext = _meta(info[oid], "extruder")
                 if rgb is None and ext and ext.isdigit() and 0 < int(ext) <= len(colours):
                     rgb = _hex_to_rgb(colours[int(ext) - 1])
             img = _render(parts, size, _lift_dark(rgb or _DEFAULT_RGB))
             if img is not None:
-                out[int(_meta(plate, "plater_id") or n)] = _png(img)
+                out[number] = _png(img)
     return out
 
 
 def add_plate_thumbnails(path: str) -> None:
     """Write ``Metadata/plate_{N}.png`` into the 3MF at *path* (in place). A plate that already has one keeps it."""
-    images = plate_images(path)
+    with open_zip(path) as z:
+        have = frozenset(z.namelist())
+    images = plate_images(path, skip=have)
     with zipfile.ZipFile(path, "a", zipfile.ZIP_DEFLATED) as z:
-        have = set(z.namelist())
         for plate, png in images.items():
-            name = f"Metadata/plate_{plate}.png"
-            if name not in have:
-                z.writestr(name, png)
+            z.writestr(f"Metadata/plate_{plate}.png", png)
 
 
 def bed_clearance_warnings(src_path: str, tol: float = 0.5) -> list[str]:

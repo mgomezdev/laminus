@@ -52,6 +52,26 @@ def test_large_flat_faces_are_solid(tmp_path):
             assert len(cols) == cols[-1] - cols[0] + 1
 
 
+def test_each_copy_is_drawn_where_it_sits(tmp_path):
+    """Two build items of one object: both must show, not the first one twice."""
+    p = tmp_path / "a.3mf"
+    _project(p, [[("1", (20, 20, 20), 40, 40)]], _bed(256, 256, 256))
+    with zipfile.ZipFile(p) as z:
+        files = {n: z.read(n) for n in z.namelist()}
+    model, ms = files["3D/3dmodel.model"].decode(), files["Metadata/model_settings.config"].decode()
+    item = model[model.index("<item "):model.index("</build>")]
+    files["3D/3dmodel.model"] = model.replace(item, item + item.replace(" 40 40 0", " 200 40 0")).encode()
+    mi = ms[ms.index("<model_instance>"):ms.index("</plate>")]
+    files["Metadata/model_settings.config"] = ms.replace(
+        mi, mi + mi.replace('"instance_id" value="0"', '"instance_id" value="1"')).encode()
+    with zipfile.ZipFile(p, "w") as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+    drawn = _alpha(pv.plate_images(str(p))[1]) > 0
+    cols = np.nonzero(drawn.any(0))[0]
+    assert np.count_nonzero(np.diff(cols) > 1) == 1        # two separate shapes
+
+
 def test_an_image_already_there_is_kept(tmp_path):
     p = tmp_path / "a.3mf"
     _two_plates(p)
