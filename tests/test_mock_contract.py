@@ -357,7 +357,7 @@ def test_pack_returns_zip(client):
         data={"bed_x": "200", "bed_y": "200", "bed_z": "200"},
     )
     assert r.status_code == 200
-    assert zipfile.is_zipfile(io.BytesIO(r.content))
+    assert zipfile.ZipFile(io.BytesIO(r.content)).read("Metadata/plate_1.png").startswith(b"\x89PNG")
 
 
 def test_arrange_returns_zip(client, prepared_3mf):

@@ -96,6 +96,13 @@ app = FastAPI(
 )
 
 
+# 1x1 grey PNG: the pack routes return a render of each plate.
+_MOCK_PNG = bytes.fromhex(
+    "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4"
+    "890000000d49444154789c63686868f80f00058402808ccd66260000000049454e44ae426082"
+)
+
+
 def _minimal_3mf() -> bytes:
     ct = (
         '<?xml version="1.0" encoding="UTF-8"?>'
@@ -121,6 +128,7 @@ def _minimal_3mf() -> bytes:
         zf.writestr("[Content_Types].xml", ct)
         zf.writestr("_rels/.rels", rels)
         zf.writestr("3D/3dmodel.model", model)
+        zf.writestr("Metadata/plate_1.png", _MOCK_PNG)
         zf.writestr(
             "Metadata/project_settings.config",
             json.dumps({"printable_area": ["0x0", "256x0", "256x256", "0x256"], "printable_height": 256}),
