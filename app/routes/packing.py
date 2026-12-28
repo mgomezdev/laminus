@@ -124,6 +124,14 @@ def _parse_pack_items(raw: str, filenames: list[str]) -> list[int]:
     return [qty_by_name[n] for n in filenames]
 
 
+async def _add_thumbnails(path: str) -> None:
+    """Put a render of each plate into a packed 3MF. Cosmetic: a failure is logged and the pack is still returned."""
+    try:
+        await asyncio.to_thread(_preview.add_plate_thumbnails, path)
+    except Exception:
+        main.logger.warning("Plate thumbnails failed for %s", path, exc_info=True)
+
+
 @main.app.post(
     "/api/v1/pack",
     tags=["arrange"],
@@ -441,6 +449,7 @@ async def pack_stls(
                          for _ in range(q)]
             await main._embed_manifest(out_file, {"pack": per_input},
                                   await asyncio.to_thread(_manifest.pack_origin, out_file, per_input))
+            await _add_thumbnails(out_file)
 
             stable_out = os.path.join(main.ARRANGE_DIR, f"{job_id}_packed.3mf")
             shutil.copy2(out_file, stable_out)
@@ -688,6 +697,7 @@ async def pack_next(
         except Exception as e:
             main.logger.exception("pack/next finishing failed")
             raise HTTPException(status_code=500, detail=f"Could not finish the plate: {e}")
+        await _add_thumbnails(out)
         stable_out = os.path.join(main.ARRANGE_DIR, f"{job_id}_next.3mf")
         shutil.copy2(out, stable_out)
         background_tasks.add_task(main.cleanup_file, stable_out)
@@ -851,6 +861,7 @@ async def pack_mixed(
             main.logger.exception("pack/mixed layout failed")
             raise HTTPException(status_code=500, detail=f"Could not apply the arranged layout: {e}")
         await main._embed_manifest(final, origins)
+        await _add_thumbnails(final)
         stable_out = os.path.join(main.ARRANGE_DIR, f"{job_id}_mixed.3mf")
         shutil.copy2(final, stable_out)
         background_tasks.add_task(main.cleanup_file, stable_out)

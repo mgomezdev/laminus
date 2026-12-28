@@ -184,6 +184,12 @@ Subset/merge support `process_uuid` and `filament_uuids` overrides; inspect
 `X-Remap-Warnings` for dropped/remapped filament slots and incompatible embedded
 presets. The OpenAPI document defines multipart field shapes and defaults.
 
+### Plate images
+
+`/pack`, `/pack/next` and `/pack/mixed` put a render of each plate in the returned
+3MF as `Metadata/plate_{N}.png`. It is cosmetic: if rendering fails the pack is
+returned without it.
+
 ### Plate manifest (feature `pack.manifest`)
 
 `/pack`, `/projects/subset` and `/projects/merge` embed

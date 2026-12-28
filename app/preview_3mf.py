@@ -1,4 +1,4 @@
-"""Per-object preview thumbnails for an OrcaSlicer/Bambu 3MF.
+"""Preview renders for an OrcaSlicer/Bambu 3MF: per object, and per plate for the 3MFs ``pack`` returns.
 
 The 3MF only carries per-*plate* renders, so the object itself is rasterised here:
 orthographic three-quarter view, flat shading, z-buffered point sampling (numpy only, no
@@ -8,6 +8,7 @@ tinted with its extruder's filament colour. Output is a transparent PNG.
 from __future__ import annotations
 
 import base64
+import json
 import re
 import struct
 import zipfile
@@ -207,6 +208,26 @@ def _render(parts: list[tuple[np.ndarray, np.ndarray]], size: int,
             win = (kv >> 8) > (best[u] >> 8)
             best[u[win]] = kv[win]
 
+    # Point sampling is capped at 60 steps an edge, which leaves a bigger triangle full of holes: also fill those
+    # pixel by pixel.
+    for i in np.nonzero(ext > 0.8 * 60)[0]:
+        a, b, c = T[i]
+        det = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
+        if abs(det) < 1e-9:
+            continue
+        x0, y0 = np.floor(T[i, :, :2].min(0)).astype(int).clip(0, W - 1)
+        x1, y1 = np.floor(T[i, :, :2].max(0)).astype(int).clip(0, W - 1)
+        gx, gy = np.meshgrid(np.arange(x0, x1 + 1), np.arange(y0, y1 + 1))
+        dx, dy = gx + 0.5 - a[0], gy + 0.5 - a[1]
+        u1 = (dx * (c[1] - a[1]) - dy * (c[0] - a[0])) / det
+        u2 = (dy * (b[0] - a[0]) - dx * (b[1] - a[1])) / det
+        inside = (u1 >= 0) & (u2 >= 0) & (u1 + u2 <= 1)
+        pix = gy[inside] * W + gx[inside]
+        depth = a[2] + u1[inside] * (b[2] - a[2]) + u2[inside] * (c[2] - a[2])
+        q = ((depth - dlo) * dscale).astype(np.int64)
+        win = q > (best[pix] >> 8)
+        best[pix[win]] = (q[win] << 8) | shade8[i]
+
     zbuf = np.where(best >= 0, 0.0, -np.inf)
     shbuf = np.where(best >= 0, (best & 0xFF) / 255.0, 0.0)
 
@@ -282,7 +303,6 @@ def object_previews(src_path: str, size: int = 256, with_images: bool = True) ->
         ms = _parse(z.read(MODEL_SETTINGS))
         colours: list[str] = []
         if PROJECT_SETTINGS in names:
-            import json
             try:
                 colours = json.loads(z.read(PROJECT_SETTINGS)).get("filament_colour") or []
             except ValueError:
@@ -326,6 +346,56 @@ def object_previews(src_path: str, size: int = 256, with_images: bool = True) ->
                     }
             out.append(entry)
     return out
+
+
+def plate_images(src_path: str, size: int = 512) -> dict[int, bytes]:
+    """PNG per plate, every instance where the plate has it. A plate with nothing printable is left out."""
+    with open_zip(src_path) as z:
+        model = _parse(z.read(MODEL))
+        ms = _parse(z.read(MODEL_SETTINGS))
+        colours: list[str] = []
+        if PROJECT_SETTINGS in z.namelist():
+            try:
+                colours = json.loads(z.read(PROJECT_SETTINGS)).get("filament_colour") or []
+            except ValueError:
+                colours = []
+        res_by_id = {o.get("id"): o for o in model.find(_q("resources")).findall(_q("object"))}
+        items: dict[str, list[ET.Element]] = {}
+        for it in model.find(_q("build")).findall(_q("item")):
+            items.setdefault(it.get("objectid"), []).append(it)
+        info = {o.get("id"): o for o in ms.findall("object")}
+        src = _Source(z)
+        out: dict[int, bytes] = {}
+        for n, plate in enumerate(ms.findall("plate"), start=1):
+            parts: list[tuple[np.ndarray, np.ndarray]] = []
+            rgb = None
+            for mi in plate.findall("model_instance"):
+                oid, k = _meta(mi, "object_id"), int(_meta(mi, "instance_id") or 0)
+                if oid not in res_by_id or oid not in info or k >= len(items.get(oid, [])):
+                    continue
+                excluded = {int(p.get("id")) for p in info[oid].findall("part")
+                            if p.get("subtype") in _NON_PRINTED_PARTS}
+                m, t = _mats(items[oid][k].get("transform"))
+                parts += [(v @ m + t, tris) for v, tris in
+                          _object_geometry(src, res_by_id[oid], res_by_id, excluded)]
+                ext = _meta(info[oid], "extruder")
+                if rgb is None and ext and ext.isdigit() and 0 < int(ext) <= len(colours):
+                    rgb = _hex_to_rgb(colours[int(ext) - 1])
+            img = _render(parts, size, _lift_dark(rgb or _DEFAULT_RGB))
+            if img is not None:
+                out[int(_meta(plate, "plater_id") or n)] = _png(img)
+    return out
+
+
+def add_plate_thumbnails(path: str) -> None:
+    """Write ``Metadata/plate_{N}.png`` into the 3MF at *path* (in place). A plate that already has one keeps it."""
+    images = plate_images(path)
+    with zipfile.ZipFile(path, "a", zipfile.ZIP_DEFLATED) as z:
+        have = set(z.namelist())
+        for plate, png in images.items():
+            name = f"Metadata/plate_{plate}.png"
+            if name not in have:
+                z.writestr(name, png)
 
 
 def bed_clearance_warnings(src_path: str, tol: float = 0.5) -> list[str]:

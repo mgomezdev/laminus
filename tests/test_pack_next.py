@@ -148,6 +148,7 @@ def _check_plate(r, bed_w):
     assert r.status_code == 200, r.text
     content = r.content
     assert len(_plates(content)) == 1
+    assert zipfile.ZipFile(io.BytesIO(content)).read("Metadata/plate_1.png").startswith(b"\x89PNG")
     m = json.loads(zipfile.ZipFile(io.BytesIO(content)).read(mf.MANIFEST))
     taken = json.loads(r.headers["X-Consumed"])
     assert [i["consumed"] for i in m["items"]] == taken
