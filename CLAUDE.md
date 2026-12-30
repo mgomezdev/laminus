@@ -77,6 +77,7 @@ when `LAMINUS_URL` is set (CI's `api-live` job, real OrcaSlicer). A change to ei
 - `/tmp/jobs/{job_id}/` — per-job working directories created at runtime; not persisted
 - `/tmp/arrange/{job_id}/` — temp dirs for arrange operations; cleaned up after response
 - `/tmp/laminus_catalog_cache.json` — rebuildable catalog cache (see Profile resolution below); deliberately not on a durable volume
+- `/var/lib/laminus/json-profiles/` — vendor preset JSON the catalog reads, unpacked at start from `/opt/orcaslicer/json-profiles.tar.gz` by `scripts/json-profiles.sh`. **Keep it off any mount:** ~15,000 small files take minutes to read through a Docker Desktop bind mount
 - `/opt/orcaslicer/` — extracted OrcaSlicer AppImage, on its own cache volume (`laminus-slicer`); wiped and re-extracted when `ORCA_VERSION` changes, not backed up
 
 ### Request flow for slicing

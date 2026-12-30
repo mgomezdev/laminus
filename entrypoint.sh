@@ -46,22 +46,10 @@ export ORCA_BINARY="${ORCA_INSTALL_DIR}/AppRun"
 export SYSTEM_PROFILES_DIR="${SYSTEM_PROFILES_DIR:-${ORCA_INSTALL_DIR}/resources/profiles}"
 if compgen -G "$SYSTEM_PROFILES_DIR/*.opc" > /dev/null; then
     # Orca reads its binary bundles directly. Laminus builds its catalog from
-    # the JSON sources for the same release, cached beside that AppImage.
-    json_profiles="${ORCA_INSTALL_DIR}/json-profiles"
-    if [ ! -f "$json_profiles/.ready" ]; then
-        staging=$(mktemp -d)
-        trap 'rm -rf "$staging"' EXIT
-        curl --retry 3 -fsSL -o "$staging/source.tar.gz" \
-            "https://codeload.github.com/OrcaSlicer/OrcaSlicer/tar.gz/refs/tags/v${ORCA_VERSION}"
-        mkdir -p "$staging/profiles"
-        tar -xzf "$staging/source.tar.gz" --wildcards --strip-components=3 \
-            -C "$staging/profiles" '*/resources/profiles/*.json'
-        rm -rf "$json_profiles"
-        mv "$staging/profiles" "$json_profiles"
-        touch "$json_profiles/.ready"
-        rm -rf "$staging"
-        trap - EXIT
-    fi
+    # the JSON sources for the same release: one archive cached beside that
+    # AppImage, unpacked onto the container's own disk.
+    json_profiles=/var/lib/laminus/json-profiles
+    laminus-json-profiles "$ORCA_INSTALL_DIR" "$ORCA_VERSION" "$json_profiles"
     export SYSTEM_PROFILES_DIR="$json_profiles"
 fi
 

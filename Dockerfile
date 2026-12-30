@@ -54,6 +54,7 @@ ENV PYTHONUNBUFFERED=1
 ENV ORCA_VERSION=2.5.3
 
 COPY --chmod=755 entrypoint.sh /entrypoint.sh
+COPY --chmod=755 scripts/json-profiles.sh /usr/local/bin/laminus-json-profiles
 ENTRYPOINT ["/entrypoint.sh"]
 
 FROM base AS orca-desktop

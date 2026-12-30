@@ -179,7 +179,7 @@ xvfb-run -a --server-args="-screen 0 1024x768x24" \
   orcaslicer --slice {plate} --arrange 0 --export-3mf thumb.3mf in.3mf
 ```
 
-The entrypoint downloads the OrcaSlicer AppImage on first start and caches it in the `laminus-slicer` volume at `/opt/orcaslicer`. For releases with packed vendor profiles, Laminus builds its API catalog from the matching JSON sources in `/opt/orcaslicer/json-profiles`. Both caches are reused until `ORCA_VERSION` changes.
+The entrypoint downloads the OrcaSlicer AppImage on first start and caches it in the `laminus-slicer` volume at `/opt/orcaslicer`. For releases with packed vendor profiles, Laminus builds its API catalog from the matching JSON sources, cached as one archive (`/opt/orcaslicer/json-profiles.tar.gz`) and unpacked to `/var/lib/laminus/json-profiles` on the container's own disk (`scripts/json-profiles.sh`), because reading ~15,000 small files through a Docker Desktop bind mount takes minutes. Both caches are reused until `ORCA_VERSION` changes.
 
 ---
 
