@@ -33,12 +33,18 @@ def job_row(page: Page, job_id: str):
 
 # ---- slice form ------------------------------------------------------------------
 
-def test_profiles_populate_dropdowns(dash: Page):
+def test_presets_load_only_for_the_chosen_printer(dash: Page):
+    expect(dash.locator("#process-select")).to_be_disabled()
+    expect(dash.locator("#filament-select option")).to_have_count(1)
+    dash.select_option("#machine-select", label=MACHINE)
     expect(dash.locator("#process-select option", has_text=PROCESS)).to_have_count(1)
     expect(dash.locator("#filament-select option", has_text=FILAMENT)).to_have_count(1)
     expect(dash.locator("#no-presets-warning")).to_be_hidden()
     expect(dash.locator("#api-status")).to_contain_text("Connected")
     expect(dash.locator("#plate-select")).to_have_value("1")
+    dash.select_option("#machine-select", value="")
+    expect(dash.locator("#filament-select")).to_be_disabled()
+    expect(dash.locator("#filament-select option")).to_have_count(1)
 
 
 def test_phone_width_has_no_horizontal_scroll(dash: Page, api):
