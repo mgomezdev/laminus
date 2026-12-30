@@ -116,7 +116,7 @@ Use `flatten_profiles.py` only as a last resort, for a permanent fork (the vendo
 
 ```bash
 docker exec laminus python3 /workspace/flatten_profiles.py \
-  "/opt/orcaslicer/json-profiles/Creality/machine/Creality Ender-3 0.4 nozzle.json" \
+  "/var/lib/laminus/json-profiles/Creality/machine/Creality Ender-3 0.4 nozzle.json" \
   "/config/user/default/machine/Creality Ender-3 0.4 nozzle.json" \
   "machine"
 ```

@@ -31,10 +31,16 @@ test('dashboard paginates profiles, submits UUIDs, handles typed events and arti
             requests.push({url, options});
             assert.ok(url.startsWith('/api/v1/'), `versionless request: ${url}`);
             let body;
-            if (url.startsWith('/api/v1/profiles')) {
+            if (url.endsWith('/presets')) {
+                body = {presets: [{kind: 'filament', uuid: 'f1', name: 'PLA'}, {kind: 'process', uuid: 'p1', name: 'Process'}]};
+            } else if (url.startsWith('/api/v1/profiles?')) {
+                assert.ok(url.includes('type=machine'), `loads more than printers: ${url}`);
+                const machine = (uuid, name, instantiation, nozzle) =>
+                    ({type: 'machine', source: 'system', uuid, name, instantiation, nozzle});
                 body = url.includes('cursor=')
-                    ? {data: [{type: 'filament', uuid: 'f1', name: 'PLA'}], page: {next_cursor: null}}
-                    : {data: [{type: 'machine', uuid: 'm1', name: 'Printer'}, {type: 'process', uuid: 'p1', name: 'Process'}], page: {next_cursor: 'page-2'}};
+                    ? {data: [machine('m1', 'Snapmaker U1 (0.4 nozzle)', 'true', '0.4')], page: {next_cursor: null}}
+                    : {data: [machine('base', 'fdm_common', 'false', null), machine('stub', 'Snapmaker U1', null, null)],
+                       page: {next_cursor: 'page-2'}};
             } else if (options.method === 'POST') body = job;
             else if (url === '/api/v1/jobs?limit=50') body = {data: [job], page: {next_cursor: null}};
             else body = job;
@@ -44,8 +50,16 @@ test('dashboard paginates profiles, submits UUIDs, handles typed events and arti
     vm.runInContext(script, context);
     await new Promise(resolve => setImmediate(resolve));
     assert.ok(requests.some(r => r.url.includes('cursor=page-2')));
-    assert.equal(get('machine-select').children[0].value, 'm1');
-    assert.equal(get('filament-select').children[0].value, 'f1');
+    const values = id => get(id).children.map(option => option.value);
+    assert.deepEqual(values('machine-select'), ['', 'm1']);
+    assert.ok(!requests.some(r => r.url.endsWith('/presets')), 'no presets before a printer is chosen');
+    get('machine-select').value = 'm1';
+    get('machine-select').selectedOptions = [get('machine-select').children[1]];
+    get('machine-select').listeners.change();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(requests.some(r => r.url === '/api/v1/profiles/machines/machine%3Asnapmaker-u1-0.4-nozzle/presets'));
+    assert.deepEqual(values('process-select'), ['', 'p1']);
+    assert.deepEqual(values('filament-select'), ['', 'f1']);
     get('machine-select').value = 'm1'; get('process-select').value = 'p1';
     get('filament-select').value = 'f1'; get('plate-select').value = '1';
     vm.runInContext("handleFileSelect({name: 'part.stl', size: 5})", context);

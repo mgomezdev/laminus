@@ -474,3 +474,18 @@ def test_known_profile_picks_a_process_naming_a_user_machines_parent(monkeypatch
     monkeypatch.setattr(main_mod, "catalog", SimpleNamespace(is_built=True, as_dict=lambda: data))
     body = TestClient(main_mod.app).get("/api/v1/test/known-profile", params={"machine_name": "Mine"}).json()
     assert (body["process_uuid"], body["filament_uuid"]) == ("p1", "f1")
+
+
+def test_build_never_stats_path_components(profile_tree, monkeypatch):
+    """realpath lstats every path component; on a Docker Desktop bind mount that was over half of a 7-minute build."""
+    import os
+    real_lstat = os.lstat
+
+    def no_lstat(path, *a, **k):  # os.walk itself lstats each directory once; files must cost nothing
+        assert not str(path).endswith(".json"), f"lstat during catalog build: {path}"
+        return real_lstat(path, *a, **k)
+    cat = ProfileCatalog(**profile_tree)
+    with monkeypatch.context() as m:
+        m.setattr(os, "lstat", no_lstat)
+        cat.build()
+    assert cat.counts["machine"] and not cat.broken

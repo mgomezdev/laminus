@@ -64,6 +64,14 @@ def _build_name_index(roots: list[str]) -> dict[str, str]:
     return index
 
 
+def _path_key(path: str) -> str:
+    """Identity of a profile file, from its path alone. `os.path.realpath` would lstat every path
+    component: 345,000 calls per build, the larger half of the time on a slow bind mount. It is not
+    needed: child and parent paths both come from walking the same roots, which never follows
+    directory symlinks, so one file has one spelling."""
+    return os.path.abspath(path)
+
+
 def _lookup_parent(name_index: dict[str, str], parent_name: str, child_path: Optional[str] = None) -> Optional[str]:
     """Resolve an `inherits` value to a path, allowing for on-disk name escaping.
 
@@ -81,11 +89,11 @@ def _lookup_parent(name_index: dict[str, str], parent_name: str, child_path: Opt
                 break
             d = parent
     prefixes += [_LIBRARY_KEY, ""]
-    child_real = os.path.realpath(child_path) if child_path else None
+    child_key = _path_key(child_path) if child_path else None
     for prefix in prefixes:
         for name in names:
             path = name_index.get(prefix + name)
-            if path is not None and (child_real is None or os.path.realpath(path) != child_real):
+            if path is not None and (child_key is None or _path_key(path) != child_key):
                 return path
     return None
 
@@ -166,7 +174,7 @@ def resolve_inheritance(
     """Return fully merged (flattened) profile dict. Child values override parent."""
     if _visited is None:
         _visited = set()
-    real = os.path.realpath(filepath)
+    real = _path_key(filepath)
     if _resolved_cache is not None and real in _resolved_cache:
         return _resolved_cache[real]
     if real in _visited:

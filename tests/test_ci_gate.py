@@ -69,7 +69,7 @@ DESKTOP = re.compile(JOBS["changes"]["steps"][1]["env"]["DESKTOP_PATHS"])
 
 
 @pytest.mark.parametrize("path", [
-    "Dockerfile", "docker-compose.yml", "entrypoint.sh", "scripts/orca-desktop.sh", "scripts/orca-desktop.py",
+    "Dockerfile", "docker-compose.yml", "entrypoint.sh", "scripts/orca-desktop.sh", "scripts/orca-desktop.py", "scripts/json-profiles.sh",
     "tests/test_orca_desktop_live.py", "tests/fixtures/orca_plugins/laminus_ci.py", ".github/workflows/ci.yml",
     "requirements.txt", "pytest.ini", "tests/conftest.py", ".dockerignore", ".gitattributes", ".env", "compose.yaml",
     "docker-compose.override.yml", "compose.override.yml", "docker-compose.ci.yml",

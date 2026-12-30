@@ -52,8 +52,7 @@
             justify-content: space-between;
             align-items: center;
             border-bottom: 1px solid var(--panel-border);
-            backdrop-filter: blur(12px);
-            background-color: rgba(8, 12, 20, 0.7);
+            background-color: rgba(8, 12, 20, 0.95);
             position: sticky;
             top: 0;
             z-index: 100;
@@ -112,13 +111,6 @@
             background-color: var(--success);
             border-radius: 50%;
             box-shadow: 0 0 8px var(--success);
-            animation: pulse 2s infinite;
-        }
-
-        @keyframes pulse {
-            0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7); }
-            70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(16, 185, 129, 0); }
-            100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
         }
 
         main {
@@ -143,7 +135,6 @@
             border: 1px solid var(--panel-border);
             border-radius: 18px;
             padding: 2rem;
-            backdrop-filter: blur(20px);
             box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
             transition: transform 0.3s ease, border-color 0.3s ease;
         }
@@ -279,6 +270,11 @@
             outline: none;
             transition: border-color 0.2s, box-shadow 0.2s;
             cursor: pointer;
+        }
+
+        .form-select:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
         }
 
         .form-select:focus {
@@ -931,23 +927,23 @@
                 <div class="form-group">
                     <label class="form-label" for="machine-select">Printer Preset</label>
                     <select class="form-select" id="machine-select" name="machine">
-                        <option value="">-- Select a profile --</option>
+                        <option value="">-- Select a printer --</option>
                     </select>
                 </div>
 
                 <!-- Process Profile Selector -->
                 <div class="form-group">
                     <label class="form-label" for="process-select">Print Process Profile</label>
-                    <select class="form-select" id="process-select" name="process">
-                        <option value="">-- Select a profile --</option>
+                    <select class="form-select" id="process-select" name="process" disabled>
+                        <option value="">-- Select a printer first --</option>
                     </select>
                 </div>
 
                 <!-- Filament Profile Selector -->
                 <div class="form-group">
                     <label class="form-label" for="filament-select">Filament Profile</label>
-                    <select class="form-select" id="filament-select" name="filament">
-                        <option value="">-- Select a profile --</option>
+                    <select class="form-select" id="filament-select" name="filament" disabled>
+                        <option value="">-- Select a printer first --</option>
                     </select>
                 </div>
 
@@ -1176,76 +1172,96 @@
         let selectedFile = null;
         let activeEventSource = null;
 
-        // Fetch configurations from backend
-        async function fetchProfiles() {
+        // Printers load first; process and filament presets load for the chosen printer only.
+        // The full catalog is ~14,000 presets: putting all of them in the page made it very slow to open.
+        const CATALOG_RETRY_MS = 3000;
+        let presetRequest = 0;  // Identifies the newest preset request, so a slow answer for a previous printer is dropped.
+
+        function fillSelect(select, placeholder, presets) {
+            const previous = select.value;
+            select.innerHTML = '';
+            [{uuid: '', name: placeholder}, ...presets].forEach(p => {
+                const opt = document.createElement('option');
+                opt.value = p.uuid;
+                opt.textContent = p.name;
+                select.appendChild(opt);
+            });
+            select.value = presets.some(p => p.uuid === previous) ? previous : '';
+            select.disabled = presets.length === 0;
+        }
+
+        function resetPresets(message) {
+            fillSelect(processSelect, message, []);
+            fillSelect(filamentSelect, message, []);
+        }
+
+        // Skips inheritance bases and printer-model records, which cannot be sliced with.
+        function isPrinterPreset(p) {
+            if (p.source === 'user') return p.instantiation !== 'false';
+            return p.instantiation === 'true' || (p.instantiation !== 'false' && !!p.nozzle);
+        }
+
+        async function fetchPrinters() {
             try {
-                const profiles = {machine: [], process: [], filament: []};
+                const printers = [];
                 let cursor = null;
                 do {
-                    const params = new URLSearchParams({limit: '200'});
+                    const params = new URLSearchParams({type: 'machine', limit: '200'});
                     if (cursor) params.set('cursor', cursor);
                     const response = await fetch(`/api/v1/profiles?${params}`);
                     if (response.status === 503) {
                         // Catalog still building right after container start; try again shortly.
                         logToConsole('[SYSTEM] Profile catalog is still building, retrying...', 'warning');
-                        setTimeout(fetchProfiles, 3000);
+                        setTimeout(fetchPrinters, CATALOG_RETRY_MS);
                         return;
                     }
-                    if (!response.ok) throw new Error("Failed to fetch configurations.");
+                    if (!response.ok) throw new Error("Failed to fetch printers.");
                     const page = await response.json();
-                    page.data.forEach(p => { if (profiles[p.type]) profiles[p.type].push(p); });
+                    printers.push(...page.data.filter(isPrinterPreset));
                     cursor = page.page.next_cursor;
                 } while (cursor);
-                
-                // Clear dropdowns except first default option
-                machineSelect.innerHTML = '<option value="">-- Select a profile --</option>';
-                processSelect.innerHTML = '<option value="">-- Select a profile --</option>';
-                filamentSelect.innerHTML = '<option value="">-- Select a profile --</option>';
-                
-                let totalProfiles = 0;
 
-                // Populate Printer Select
-                profiles.machine.forEach(p => {
-                    const opt = document.createElement('option');
-                    opt.value = p.uuid;
-                    opt.textContent = p.name;
-                    machineSelect.appendChild(opt);
-                    totalProfiles++;
-                });
-
-                // Populate Process Select
-                profiles.process.forEach(p => {
-                    const opt = document.createElement('option');
-                    opt.value = p.uuid;
-                    opt.textContent = p.name;
-                    processSelect.appendChild(opt);
-                    totalProfiles++;
-                });
-
-                // Populate Filament Select
-                profiles.filament.forEach(p => {
-                    const opt = document.createElement('option');
-                    opt.value = p.uuid;
-                    opt.textContent = p.name;
-                    filamentSelect.appendChild(opt);
-                    totalProfiles++;
-                });
-
-                // Show Warning if no profiles are detected
-                if (totalProfiles === 0) {
-                    noPresetsWarning.style.display = 'flex';
-                } else {
-                    noPresetsWarning.style.display = 'none';
-                }
-
+                fillSelect(machineSelect, '-- Select a printer --', printers);
+                noPresetsWarning.style.display = printers.length === 0 ? 'flex' : 'none';
             } catch (err) {
-                console.error("Error loading profiles:", err);
-                logToConsole(`[ERROR] Failed to load preset profiles: ${err.message}`, 'error');
+                console.error("Error loading printers:", err);
+                logToConsole(`[ERROR] Failed to load printers: ${err.message}`, 'error');
             }
         }
 
+        // The preset's stable ref: `machine:` plus its slugged name (make_ref in app/neutral_profiles.py).
+        function machineRef(name) {
+            return `machine:${name.toLowerCase().replace(/[^a-z0-9.]+/g, '-').replace(/^-+|-+$/g, '')}`;
+        }
+
+        async function fetchPresets(printerName) {
+            const request = ++presetRequest;
+            if (!printerName) {
+                resetPresets('-- Select a printer first --');
+                return;
+            }
+            processSelect.disabled = filamentSelect.disabled = true;
+            try {
+                const response = await fetch(`/api/v1/profiles/machines/${encodeURIComponent(machineRef(printerName))}/presets`);
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                const {presets} = await response.json();
+                if (request !== presetRequest) return;
+                presets.sort((a, b) => a.name.localeCompare(b.name));
+                fillSelect(processSelect, '-- Select a profile --', presets.filter(p => p.kind === 'process'));
+                fillSelect(filamentSelect, '-- Select a profile --', presets.filter(p => p.kind === 'filament'));
+            } catch (err) {
+                if (request !== presetRequest) return;
+                resetPresets('-- Could not load. Choose the printer again --');
+                logToConsole(`[ERROR] Failed to load presets for ${printerName}: ${err.message}`, 'error');
+            }
+        }
+
+        machineSelect.addEventListener('change', () => {
+            fetchPresets(machineSelect.value ? machineSelect.selectedOptions[0].textContent : '');
+        });
+
         // Initialize on load
-        fetchProfiles();
+        fetchPrinters();
 
         // Check health of container
         async function checkHealth() {
@@ -1257,7 +1273,7 @@
                     document.getElementById('api-status').style.color = 'var(--success)';
                 }
             } catch (err) {
-                document.getElementById('api-status').innerHTML = '<div class="status-dot" style="background-color: var(--error); box-shadow: 0 0 8px var(--error); animation: none;"></div><span>Offline</span>';
+                document.getElementById('api-status').innerHTML = '<div class="status-dot" style="background-color: var(--error); box-shadow: 0 0 8px var(--error);"></div><span>Offline</span>';
                 document.getElementById('api-status').style.color = 'var(--error)';
                 document.getElementById('api-status').style.borderColor = 'rgba(239, 68, 68, 0.2)';
                 document.getElementById('api-status').style.background = 'rgba(239, 68, 68, 0.1)';
